@@ -5,12 +5,10 @@ Subsets Mitad's fonts to the characters on the page, embeds them as base64
 between the /* fonts:start */ and /* fonts:end */ markers, embeds the shepherd,
 and minifies the result into index.html, the one file that gets uploaded.
 
-Every trim here was checked against screenshots of the unminified page with
-Mitad's original fonts: 41 renders, pixel-identical. Narrowing a variable axis
-away from its default re-rounds outlines and moves edge pixels, so the only
-axes pinned are Literata's: its weight at the default (400) for the email, and
-for the word's italic letters a static cut at 800 and display size, which only
-the animation draws.
+Narrowing a variable axis away from its default re-rounds outlines and moves
+edge pixels, so the only axes pinned are Literata's: its weight at the default
+(400) for the email, and for the word's italic letters a static cut at 800 and
+display size, which only the animation draws.
 
     pip install -r requirements.txt     # and Node, for npx esbuild
     python3 tools/build.py [path/to/fonts]
@@ -90,9 +88,10 @@ def font_face(font):
         tt = instancer.instantiateVariableFont(tt, font["pin"])
     opts = subset.Options()
     opts.layout_features = ["kern"]   # nothing else applies to this text
-    # Keep the name table (fontTools' default IDs plus every ID fvar and STAT
-    # point to) and STAT. Chrome renders fonts without them, but Safari, on
-    # every iOS browser, did not load them.
+    # The name table and STAT are left at fontTools' defaults. Emptying them
+    # saves about 1 KB, but then WebKit, which every iOS browser uses, does
+    # not load the fonts.
+
     opts.flavor = "woff2"             # hinting is kept: B612 needs it at 12px on Windows
     sub = subset.Subsetter(opts)
     sub.populate(text=font["text"])
