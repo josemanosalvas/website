@@ -38,44 +38,27 @@ With the versions in `requirements.txt`, the same source gives the same bytes.
 ## The greeting
 
 Only the greeting moves. A visit opens with two changes, to Salü and back to Hola, 4 s apart,
-and then the word stays. Pointing at the word, or tapping it, plays one more. The `l` never changes and never moves: it's
-the third letter of both words, so the word never leaves.
+and then the word stays. Pointing at the word, or tapping it, plays one more.
 
-Each change takes about 2.6 s and runs fast and then slower, the way a thrown thing settles,
-like the title of Apple's Mac mini page. First a burst of hard cuts, one letter at a time, two
-frames apart. The second letter passes through glyphs from its own language (ñ, á, ó on the way
-to Hola; the Swiss cross, ä, ö on the way to Salü) in the page's other two faces, at the word's
-own weight, and the first letter turns italic. Then the first letter becomes its own 3D model:
-it inflates in clay, in a pastel of the word's colour, turns to glossy lacquer on a beat, and is
-un-built along its own strokes, a wireframe running ahead of the ink letter it uncovers. When a
-glyph on the way needs more room, the first letter steps aside to make it. Glyphs change on a
-cut, but the spacing slides to its new places over a few frames. The animal slides out from
-behind the `l`, brakes and takes the last letter's place for about a second, hopping twice:
-the Galápagos tortoise, or the white Swiss shepherd, which acts through four poses rendered
-from its 3D model, smiling, blinking and looking up at the pole. The second
-letter comes back with a halo in the word's colour. Then the `l` shoots up into a flagpole and
-flings the animal away, spinning half a turn as it shrinks into the distance. Once it has cleared
-the slot, the last letter lands and the flag unfurls from behind the pole. The
-halo fades, the flag goes back in, and the pole drops.
+Each change takes about 2.6 s and runs fast and then slower, like the title of Apple's Mac mini
+page. The second letter cuts through glyphs from its own language. The first letter becomes a
+3D model and is un-built back into ink. An animal, a tortoise for Hola and a white Swiss
+shepherd for Salü, takes the last letter's place until the `l` shoots up into a flagpole and
+flings it away. Then the last letter lands and the flag unfurls. The `l` never changes and
+never moves: it's the third letter of both words, so the word never leaves.
 
-What goes with each word is the `greetings` list at the foot of `src/index.html`, and all the
-timing is the score under it, written in 60 fps frames and played at `tempo` (a quarter
-slower), counted from each change's first frame, so a display at any rate lands on the same
-beats. Successive changes to the same word
-take turns between two sets of glyphs, so the fourth change isn't the second again. Letters are
-placed by transforms, so nothing reflows. Each glyph on the way is sized to fill the letter it
-stands in for, never larger than its face's own size, and set by its ink at the finished word's
-own gaps, so every state of the word keeps the word's spacing. The animal takes the last
-letter's place and size, standing on the baseline. The `nudge` values kern the two words and set
-their `l` in the same place.
+What goes with each word is the `greetings` list at the top of the main script in
+`src/index.html`. The score under it holds all the timing, written in 60 fps frames from each
+change's first frame and played a quarter slower, so a display at any rate lands on the same
+beats. Letters are placed by transforms, so nothing reflows. A new word that is wider or taller
+than these two needs checking: `--hello` keeps the word on screen, and the pole measures the
+room above the word so the flag stays out of the page's top margin.
 
 The 3D letter isn't an image or a video. It comes from Archivo's own outline: the page draws the
 letter, inflates it like a balloon (the square root of the steady pressure inside its outline,
 so every stroke is a round tube as wide as the stroke), and lights it in WebGL in the page's own
 blue and red, the same as the flat letters in either theme. The path it's un-built along is the
-distance through the letter from its lowest leftmost point. Anything wider or taller than
-today's needs checking: `--hello` keeps the word on screen, and the pole measures the room above
-the word so the flag stays out of the page's top margin.
+distance through the letter from its lowest leftmost point.
 
 The flags and the tortoise are the visitor's own emoji, so Apple devices show Apple's. Each is
 drawn once to a canvas and cropped to its ink, which puts it in the same place on every system.
