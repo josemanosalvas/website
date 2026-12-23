@@ -1,22 +1,19 @@
-The fonts in this directory are licensed under the SIL Open Font License,
-Version 1.1, not under the MIT license that covers the rest of this
-repository (see ../LICENSE). They are redistributed here as latin-subset
-woff2 builds; the license text below and the copyright notices above it
-travel with the files, as OFL section 2 requires.
+The fonts embedded in index.html are licensed under the SIL Open Font
+License, Version 1.1. They are subset to the characters the page draws and
+embedded as woff2. The copyright notices and the licence text below travel
+with them, as OFL section 2 requires.
 
-    archivo-var.woff2
+    Archivo
         Copyright 2020 The Archivo Project Authors
         (https://github.com/Omnibus-Type/Archivo)
         Omnibus-Type. Variable wght.
 
-    literata-var.woff2
-    literata-italic-var.woff2
+    Literata Italic
         Copyright 2017 The Literata Project Authors
         (https://github.com/googlefonts/literata)
-        TypeTogether. Variable wght + opsz, roman and italic.
+        TypeTogether.
 
-    b612mono-400.woff2
-    b612mono-700.woff2
+    B612 Mono Regular and Bold
         Copyright 2012 The B612 Project Authors
         (https://github.com/polarsys/b612)
         Nicolas Chauveau, Thomas Paillot, Jonathan Favre-Lamarine,
