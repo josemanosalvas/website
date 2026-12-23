@@ -12,7 +12,7 @@ axes pinned are Literata's: its weight at the default (400) for the email, and
 for the word's italic letters a static cut at 800 and display size, which only
 the animation draws.
 
-    pip install fonttools brotli minify-html     # and Node, for npx esbuild
+    pip install -r requirements.txt     # and Node, for npx esbuild
     python3 tools/build.py [path/to/fonts]
 
 The source fonts default to ../design-system/fonts. After changing any text

@@ -11,6 +11,7 @@ src/index.html    the readable source
 src/shepherd.avif the white Swiss shepherd, four poses in a strip, embedded by the build
 tools/build.py    builds index.html from src/
 tools/shepherd.html  the 3D model the shepherd is rendered from
+requirements.txt  the Python packages the build uses, pinned
 OFL.txt           licence for the embedded fonts
 ```
 
@@ -24,7 +25,7 @@ is not public: the build looks for them in `../design-system/fonts`, or in the f
 it.
 
 ```sh
-pip install fonttools brotli minify-html     # Node is also needed, for esbuild
+pip install -r requirements.txt     # Node is also needed, for esbuild
 python3 tools/build.py [path/to/fonts]
 ```
 
@@ -32,7 +33,7 @@ The fonts only contain the characters on the page. If you change the greetings, 
 the email or the GitHub label, or the glyphs the greeting passes through, update the `text` entries
 in `tools/build.py` first, or new letters will fall back to Helvetica, Georgia or Courier.
 
-The build is deterministic: the same source gives the same bytes.
+With the versions in `requirements.txt`, the same source gives the same bytes.
 
 ## The greeting
 
