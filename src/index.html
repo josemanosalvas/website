@@ -321,7 +321,7 @@
     // ---------- the stage ----------
     // The stage is WebGL: two small shaders, used only here, so without it the letters still
     // change.
-    let gl, liquid, cloth;
+    let gl, model, cloth;
 
     // The shaders are written short by hand, because the build does not minify GLSL. Q is a
     // quad's box on the stage, S the stage's size and R the quad's turn in radians.
@@ -338,7 +338,7 @@ void main(){v=p;vec2 d=mat2(cos(R),sin(R),-sin(R),cos(R))*((p-.5)*Q.zw),c=(Q.xy+
     // itself is ink, K, and just behind it the tube is a fading wireframe, B rings across the
     // stroke and lines along it every 30° around it, none on the crest. T is the letter's
     // texture, and I three shades of its colour.
-    const liquidShader = `#version 300 es
+    const modelShader = `#version 300 es
 precision highp float;
 uniform sampler2D T;uniform float P,M,F,B;uniform vec2 L;uniform vec3 I[3],K;in vec2 v;out vec4 o;
 float l(vec3 r,vec3 d,float s){return pow(max(dot(r,normalize(d)),0.),s);}
@@ -599,7 +599,7 @@ c.rgb*=1.+A*2.4*e*cos(s);o=c*step(0.,y)*step(y,1.)*step(x,1.)*step(E,v.x);}`;
       gl = stage.getContext('webgl2', { antialias: false, powerPreference: 'low-power' });
       if (!gl) return;
       await breath();
-      liquid = program(liquidShader);
+      model = program(modelShader);
       cloth = program(clothShader);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
@@ -612,14 +612,14 @@ c.rgb*=1.+A*2.4*e*cos(s);o=c*step(0.,y)*step(y,1.)*step(x,1.)*step(E,v.x);}`;
         g.letter = await inflate(g.word[0]);
         await breath();
         const look = await art(g.mark);
-        g.emoji = look.width && g.poses ? Array.from({ length: g.poses }, (_, k) => {
+        g.sprites = look.width && g.poses ? Array.from({ length: g.poses }, (_, k) => {
           const cell = document.createElement('canvas'), w = look.width / g.poses;
           cell.width = w; cell.height = look.height;
           cell.getContext('2d', { willReadFrequently: true }).drawImage(look, k * w, 0, w, look.height, 0, 0, w, look.height);
           return sprite(cell, null, true);
         }) : [sprite(look)];
         // The box that holds the animal's ink in every pose, so it's placed once and doesn't jump.
-        g.box = g.emoji.map((e) => e.ink).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+        g.box = g.sprites.map((e) => e.ink).reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
         g.banner = sprite(g.flag, g.rects);
       }
       // Every glyph the changes will show is measured now, one at a time, so that no change has
@@ -805,7 +805,7 @@ c.rgb*=1.+A*2.4*e*cos(s);o=c*step(0.,y)*step(y,1.)*step(x,1.)*step(E,v.x);}`;
       // starts where the letter's ink starts, so it's one of the word's own gaps from the l, and
       // fits inside the letter's ink. It slides out from behind the l: nothing of it shows left
       // of the l's right edge.
-      const box = g.box ?? [0, 0, 1, 1], aspect = gl ? (box[2] - box[0]) / (box[3] - box[1]) * g.emoji[0].aspect : 1;
+      const box = g.box ?? [0, 0, 1, 1], aspect = gl ? (box[2] - box[0]) / (box[3] - box[1]) * g.sprites[0].aspect : 1;
       const beast = Math.min(ends[3][3], ends[3][0] / aspect), foot = ink(3) + beast * aspect / 2;
       const post = ink(2) + ends[2][0], travel = ink(3) - post + beast * aspect;
       const fling = Math.max(0, Math.min(.5, room - beast - .06));
@@ -867,14 +867,14 @@ c.rgb*=1.+A*2.4*e*cos(s);o=c*step(0.,y)*step(y,1.)*step(x,1.)*step(E,v.x);}`;
           // beat, and is un-built into ink along its strokes.
           if (t >= coat[0] && t < coat[1]) {
             const k = 1.25 * px, mid = .1992 * 1.25 + to.cells[0] / 2;
-            put(liquid, g.letter.tex, (shown[0] + side) * px - k * mid / 1.25, base - k * .8008, k, k);
-            gl.uniform1f(liquid.P, mix(.5, 1, spring(span(t, [coat[0], coat[0] + 12]))) * (1 + .1 * bump(t - gloss, 6)));
-            gl.uniform2f(liquid.L, mix(.22, -.3, smooth(span(t, coat))), mix(.12, -.06, smooth(span(t, coat))));
-            gl.uniform3fv(liquid.I, [...hue.map((c) => c * .7), ...hue, ...hue.map((c) => mix(c, 1, .5))]);
-            gl.uniform1f(liquid.M, t >= gloss ? 1 : 0);
-            gl.uniform1f(liquid.F, mix(-.02, 1.32, smooth(span(t, unbuild))));
-            gl.uniform1f(liquid.B, g.letter.rings);
-            gl.uniform3fv(liquid.K, dark);
+            put(model, g.letter.tex, (shown[0] + side) * px - k * mid / 1.25, base - k * .8008, k, k);
+            gl.uniform1f(model.P, mix(.5, 1, spring(span(t, [coat[0], coat[0] + 12]))) * (1 + .1 * bump(t - gloss, 6)));
+            gl.uniform2f(model.L, mix(.22, -.3, smooth(span(t, coat))), mix(.12, -.06, smooth(span(t, coat))));
+            gl.uniform3fv(model.I, [...hue.map((c) => c * .7), ...hue, ...hue.map((c) => mix(c, 1, .5))]);
+            gl.uniform1f(model.M, t >= gloss ? 1 : 0);
+            gl.uniform1f(model.F, mix(-.02, 1.32, smooth(span(t, unbuild))));
+            gl.uniform1f(model.B, g.letter.rings);
+            gl.uniform3fv(model.K, dark);
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
           }
 
@@ -886,7 +886,7 @@ c.rgb*=1.+A*2.4*e*cos(s);o=c*step(0.,y)*step(y,1.)*step(x,1.)*step(E,v.x);}`;
           if (t >= peek[0] && t < launch[1]) {
             let pose = 0;
             for (const [f, k] of g.act ?? []) if (t >= f) pose = k;
-            const look = g.emoji[pose] ?? g.emoji[0];
+            const look = g.sprites[pose] ?? g.sprites[0];
             const go = span(t, launch), q = span(t, peek) - 1, brake = bump(t - peek[1] + 2, 6);
             const squash = (1 - .1 * bump(t - launch[0] + 6, 6)) * (1 - .06 * brake);
             const s = (1 + .03 * Math.sin(t * .4)) * (1 - smooth(span(go, [.55, 1])));
