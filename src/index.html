@@ -323,6 +323,8 @@
     // change.
     let gl, liquid, cloth;
 
+    // The shaders are written short by hand, because the build does not minify GLSL. Q is a
+    // quad's box on the stage, S the stage's size and R the quad's turn in radians.
     const quad = `#version 300 es
 uniform vec4 Q;uniform vec2 S;uniform float R;in vec2 p;out vec2 v;
 void main(){v=p;vec2 d=mat2(cos(R),sin(R),-sin(R),cos(R))*((p-.5)*Q.zw),c=(Q.xy+Q.zw*.5+d)/S*2.-1.;gl_Position=vec4(c.x,-c.y,0,1);}`;
@@ -334,7 +336,8 @@ void main(){v=p;vec2 d=mat2(cos(R),sin(R),-sin(R),cos(R))*((p-.5)*Q.zw),c=(Q.xy+
     // so the light travels; its slope comes from its height, in the alpha channel. Then a front
     // runs along the letter's strokes, F of the way: behind it the model is gone and the letter
     // itself is ink, K, and just behind it the tube is a fading wireframe, B rings across the
-    // stroke and lines along it every 30° around it, none on the crest.
+    // stroke and lines along it every 30° around it, none on the crest. T is the letter's
+    // texture, and I three shades of its colour.
     const liquidShader = `#version 300 es
 precision highp float;
 uniform sampler2D T;uniform float P,M,F,B;uniform vec2 L;uniform vec3 I[3],K;in vec2 v;out vec4 o;
@@ -354,8 +357,9 @@ float on=smoothstep(F-e,F+e,s),wire=smoothstep(F-b,F-b*.35,s)*(1.-on),at=cover(t
 c=(on*c+wire*f)/max(on+wire,1e-4);
 o=vec4(min(c,vec3(1))*at+K*ai*(1.-at),at+ai*(1.-at));}`;
 
-    // An emoji, or a flag: A is the height of its wave, and U how much of it is out of the
-    // pole, so it never squeezes. E is where the pole is, and nothing shows behind it. Nothing is drawn past the sprite's own edges, so its last
+    // An emoji, or a flag, in the texture T: A is the height of its wave and W the wave's
+    // phase, and U how much of it is out of the pole, so it never squeezes. E is where the pole
+    // is, and nothing shows behind it. Nothing is drawn past the sprite's own edges, so its last
     // row of pixels can't smear below it.
     const clothShader = `#version 300 es
 precision highp float;
