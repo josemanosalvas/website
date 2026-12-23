@@ -6,13 +6,13 @@ design system: its faces and colours, with a composition of its own.
 ## What's here
 
 ```
-index.html        built and minified: the only file visitors load (64 KB, 43 KB gzipped)
-src/index.html    the readable source
-src/shepherd.avif the white Swiss shepherd, four poses in a strip, embedded by the build
-tools/build.py    builds index.html from src/
+index.html           built and minified: the only file visitors load (64 KB, 43 KB gzipped)
+src/index.html       the readable source
+src/shepherd.avif    the white Swiss shepherd, four poses in a strip, embedded by the build
+tools/build.py       builds index.html from src/
 tools/shepherd.html  the 3D model the shepherd is rendered from
-requirements.txt  the Python packages the build uses, pinned
-OFL.txt           licence for the embedded fonts
+requirements.txt     the Python packages the build uses, pinned
+OFL.txt              licence for the embedded fonts
 ```
 
 A visit is one request. Markup, CSS, script, favicon and fonts are all inside `index.html`.
