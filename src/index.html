@@ -228,30 +228,49 @@
 
 <script>
   (() => {
-    // Each greeting has its word, and two sets of glyphs its second letter passes through,
-    // from its own language, with their faces and colours. They're taken in turn, so the
-    // fourth change isn't the second again. Each is close to the width of the letter it stands
-    // in for, so the word keeps its spacing. Then the letter its first letter turns italic as,
-    // H for both, since an italic S is far narrower than Archivo's; the glyph its last letter
-    // shows before the animal lands, the é of José; and the colour its liquid letter is poured
-    // in: Hola's blue, Salü's red, the page's own accents, so the lacquer and the flat letters
-    // share one blue and one red in either theme. Then its animal, which takes its last
-    // letter's place and size, and its flag and how tall that is, the square Swiss one smaller
-    // so it clears the ü. 🐢 is from the Galápagos. Salü's animal is the white Swiss shepherd,
-    // which no system has: a strip of four poses rendered from the 3D model in
-    // tools/shepherd.html, and its act says which pose it holds from which frame: hit, happy,
-    // looking up at the pole, flung. Nudges are optical, in em: they kern H–o, and set the l of
-    // both words in the same place, so the l never moves. The rectangles are the flag for
-    // systems that have no flag emoji, at 50 px to the unit.
+    // What goes with each word. A glyph that stands in for a letter is close to that letter's
+    // width, so the word keeps its spacing.
     const greetings = [
       {
-        word: 'Hola', steps: [[['ñ', 'b'], ['á', 'i y'], ['ó', 'm r']], [['ñ', 'r'], ['á', 'i b'], ['ó', 'm y']]], tail: ['é', 'm b'], slant: 'H', paint: '--focus', glow: '--guayas',
-        mark: '🐢', flag: '🇪🇨', fly: .26, nudge: [0, -.015, -.019, -.019],
+        word: 'Hola',
+        // Two sets of glyphs the second letter passes through, each with its face and colour.
+        // They're taken in turn, so the fourth change isn't the second again.
+        steps: [
+          [['ñ', 'b'], ['á', 'i y'], ['ó', 'm r']],
+          [['ñ', 'r'], ['á', 'i b'], ['ó', 'm y']],
+        ],
+        tail: ['é', 'm b'],                // what the last letter shows before the animal lands: the é of José
+        // The italic glyph the first letter turns into: H for both words, as an italic S is far
+        // narrower than Archivo's.
+        slant: 'H',
+        paint: '--focus',                  // the 3D letter's colour
+        glow: '--guayas',                  // the second letter's halo
+        mark: '🐢',                        // the animal: an emoji, here the Galápagos tortoise, or a picture
+        flag: '🇪🇨',
+        fly: .26,                          // the flag's height in em
+        nudge: [0, -.015, -.019, -.019],   // optical kerning in em, which also sets the l of both words in one place
+        // The flag as rectangles, 50 px to the unit, for systems with no flag emoji.
         rects: [[0, 0, 3, 1, '#FFDD00'], [0, 1, 3, .5, '#034EA2'], [0, 1.5, 3, .5, '#D91E36']],
       },
       {
-        word: 'Salü', steps: [[['+', 'r x'], ['ä', 'i r'], ['ö', 'm r']], [['ö', 'm r'], ['ä', 'i r'], ['+', 'r x']]], tail: ['é', 'm r'], slant: 'H', paint: '--aji', glow: '--aji',
-        mark: 'shepherd.avif', poses: 4, act: [[6, 1], [13, 0], [17, 1], [40, 0], [43, 1], [48, 2], [53, 3]], flag: '🇨🇭', fly: .23, nudge: [.024, .0527, .0904, .0684],
+        word: 'Salü',
+        steps: [
+          [['+', 'r x'], ['ä', 'i r'], ['ö', 'm r']],
+          [['ö', 'm r'], ['ä', 'i r'], ['+', 'r x']],
+        ],
+        tail: ['é', 'm r'],
+        slant: 'H',
+        paint: '--aji',
+        glow: '--aji',
+        // The white Swiss shepherd, which no system has: a strip of four poses rendered from the
+        // 3D model in tools/shepherd.html. Its act says which pose it holds from which frame:
+        // 0 hit, 1 happy, 2 looking up at the pole, 3 flung.
+        mark: 'shepherd.avif',
+        poses: 4,
+        act: [[6, 1], [13, 0], [17, 1], [40, 0], [43, 1], [48, 2], [53, 3]],
+        flag: '🇨🇭',
+        fly: .23,                          // the square flag is smaller, so it clears the ü
+        nudge: [.024, .0527, .0904, .0684],
         rects: [[0, 0, 2, 2, '#D91E36'], [.8, .35, .4, 1.3, '#FFF'], [.35, .8, 1.3, .4, '#FFF']],
       },
     ];
