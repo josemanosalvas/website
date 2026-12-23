@@ -1,27 +1,24 @@
-The fonts embedded in index.html are licensed under the SIL Open Font
-License, Version 1.1. They are subset to the characters the page draws and
-embedded as woff2. The copyright notices and the licence text below travel
-with them, as OFL section 2 requires.
+The page at https://josemanosalvas.ch embeds parts of three font families
+in its one file, index.html. Condition 2 of the licence below requires
+these notices and the licence to travel with the fonts, so this text is
+published beside the page.
 
-    Archivo
-        Copyright 2020 The Archivo Project Authors
-        (https://github.com/Omnibus-Type/Archivo)
-        Omnibus-Type. Variable wght.
+The files those fonts are cut from are in src/fonts/ of the page's source,
+https://github.com/josemanosalvas/website. The fonts inside index.html are
+modified: each holds only the characters the page draws, its line metrics
+are rewritten, and each of the two cuts of Literata is fixed at one weight.
 
-    Literata Italic
-        Copyright 2017 The Literata Project Authors
-        (https://github.com/googlefonts/literata)
-        TypeTogether.
+    archivo-var.woff2
+        Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
 
-    B612 Mono Regular and Bold
-        Copyright 2012 The B612 Project Authors
-        (https://github.com/polarsys/b612)
-        Nicolas Chauveau, Thomas Paillot, Jonathan Favre-Lamarine,
-        Jean-Luc Vinot — Airbus / Intactile DESIGN.
+    literata-italic-var.woff2
+        Copyright 2017 The Literata Project Authors (https://github.com/googlefonts/literata)
+
+    b612mono-400.woff2
+    b612mono-700.woff2
+        Copyright 2012 The B612 Project Authors (https://github.com/polarsys/b612)
 
 --------------------------------------------------------------------------
-
-Copyright 2017 The Literata Project Authors (https://github.com/googlefonts/literata)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
