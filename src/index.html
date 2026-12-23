@@ -276,16 +276,7 @@
     ];
 
     // One score for every change, in frames at 60 fps from its start, so a display at any
-    // rate lands on the same beats. A note is frame, slot, glyph, faces. It runs fast and then
-    // slower, the way a thrown thing settles. First a burst of hard cuts, one letter at a time,
-    // two frames apart: the second letter passes through glyphs from its own language in the
-    // page's other two faces, and the first letter turns italic. The first letter becomes its
-    // own 3D model, in clay, then lacquer; the animal slides out from behind the l. The second
-    // letter comes back glowing in the word's colour, and the model is un-built along its own
-    // strokes, a wireframe running ahead of the ink. Then the l shoots up into a pole and flings
-    // the animal away, the last letter lands, and the flag unfurls from behind the pole. The l
-    // never changes and never moves: it's the same letter in both words, so the word never
-    // leaves. The glow fades, the flag goes back in, and the pole drops.
+    // rate lands on the same beats. A note is frame, slot, glyph, faces.
     const score = ({ word: [first, second, , last], tail, slant }, steps) => [
       [0, 1, ...steps[0]],
       [0, 3, ...tail],
