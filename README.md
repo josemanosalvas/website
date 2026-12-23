@@ -19,12 +19,13 @@ The fonts are subset to the characters they draw and embedded as base64, like th
 
 ## Editing
 
-Edit `src/index.html`, never `index.html`. Then build, with the Mitad repo checked out next
-to this one:
+Edit `src/index.html`, never `index.html`, then build. The source fonts come from Mitad, which
+is not public: the build looks for them in `../design-system/fonts`, or in the folder you pass
+it.
 
 ```sh
 pip install fonttools brotli minify-html     # Node is also needed, for esbuild
-python3 tools/build.py                       # or pass the path to design-system/fonts
+python3 tools/build.py [path/to/fonts]
 ```
 
 The fonts only contain the characters on the page. If you change the greetings, the name,

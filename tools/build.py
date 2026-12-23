@@ -13,7 +13,7 @@ for the word's italic letters a static cut at 800 and display size, which only
 the animation draws.
 
     pip install fonttools brotli minify-html     # and Node, for npx esbuild
-    python3 tools/build.py [path/to/design-system/fonts]
+    python3 tools/build.py [path/to/fonts]
 
 The source fonts default to ../design-system/fonts. After changing any text
 the fonts draw, update the "text" entries below and rebuild.
