@@ -137,7 +137,7 @@
   .b { color: var(--focus); }
   .y { color: var(--sol); }
 
-  /* The stage carries what type can't: the liquid letter, the animal and the flag. */
+  /* The stage carries what type can't: the 3D letter, the animal and the flag. */
   canvas {
     position: absolute;
     pointer-events: none;
@@ -319,8 +319,8 @@
     const hex = (colour) => colour.match(/\w\w/g).map((h) => parseInt(h, 16) / 255);
 
     // ---------- the stage ----------
-    // WebGL carries what type can't: the liquid letter, the emoji and the flag. It's two
-    // small shaders and it's only used here, so without it the letters still change.
+    // The stage is WebGL: two small shaders, used only here, so without it the letters still
+    // change.
     let gl, liquid, cloth;
 
     const quad = `#version 300 es
@@ -387,10 +387,8 @@ c.rgb*=1.+A*2.4*e*cos(s);o=c*step(0.,y)*step(y,1.)*step(x,1.)*step(E,v.x);}`;
       return t;
     }
 
-    // The letter comes from the page's own font, as a round tube: every stroke is a half
-    // cylinder as wide as the letter's heaviest stroke, so one highlight runs unbroken along
-    // each stroke and the rim lights all the way round. The outline is the font's own, from the
-    // distance to its edge, so it stays sharp at any size. Stored as outline and slope.
+    // The letter comes from the page's own font. Its outline is the font's own, from the
+    // distance to its edge, so it stays sharp at any size.
     async function inflate(letter) {
       const N = 256, c = document.createElement('canvas');
       c.width = c.height = N;
