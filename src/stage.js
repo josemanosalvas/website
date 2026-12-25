@@ -191,6 +191,16 @@ export function renderer(canvas, build, opening) {
       canvas.height = Math.max(1, Math.round(width * 1.52 / 3.2));
       gl.viewport(0, 0, width, canvas.height);
     },
+    // Returns a check that stays true until the GPU has drawn everything sent so far.
+    queued() {
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      return () => {
+        // A lost context has no fence to wait for.
+        if (sync && gl.getSyncParameter(sync, gl.SYNC_STATUS) === gl.UNSIGNALED) return true;
+        gl.deleteSync(sync);
+      };
+    },
     begin(wind, ms, pointer, color, clock, bend = 0, glass, showNormals = false) {
       gl.uniform1i(normals, showNormals);
       if (glass) gl.uniform3fv(lens, glass);
