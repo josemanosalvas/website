@@ -89,7 +89,7 @@ function takeOverClock(webgl, inspector = false) {
       });
       this.addEventListener('error', e => { pending = 0; console.error(e.message); });
     }
-    postMessage(...args) { pending++; super.postMessage(...args); }
+    postMessage(...args) { if (args[0] !== 'leave') pending++; super.postMessage(...args); }
   };
   // The second hand uses Web Animations. The invitation fades in via CSS,
   // which bypasses Element.animate and would otherwise follow wall time.

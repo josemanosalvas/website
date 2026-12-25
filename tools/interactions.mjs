@@ -427,6 +427,14 @@ export async function checkGPU() {
   if (!snapshot().some((v, i) => Math.abs(v - before[i]) > 10)) throw Error('No keyboard brush response');
   await frame(600);
   await checkRest();
+  // Leaving releases the surfaces. Coming back must draw the same wool.
+  $('.switch').click();
+  await frame();
+  if (!canvas.hidden) throw Error('Engine did not close');
+  $('.explore').click();
+  $('[data-view=engine]').click();
+  await frame();
+  await checkRest();
   window.loseDevice();
   for (let i = 0; i < 200 && renderer() !== 'WebGL 2'; i++) {
     await __clock.wait(10);

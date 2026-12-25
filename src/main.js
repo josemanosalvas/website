@@ -32,6 +32,8 @@ export function start(source) {
 
   const exhibits = collection(state, { schedule, announce, prepare, shortcuts, aim, releaseLater });
   function prepare() {
+    // Closing Engine draws no further frame, so tell the worker to free its surfaces.
+    if (state.engine) worker?.postMessage('leave');
     takeOver();
     resetPlay();
     drag = null;

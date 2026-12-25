@@ -66,6 +66,8 @@ export function work() {
     }
     canvas.addEventListener('webglcontextlost', () => postMessage(null));
     onmessage = ({ data }) => {
+      // The pipelines and buffers stay warm for the next visit to Engine.
+      if (data === 'leave') return gpu?.trim();
       // The reply leaves before the GPU has drawn the image. Finish that one before starting
       // the next, or a slow GPU collects old frames while the picture stands still.
       const now = performance.now();

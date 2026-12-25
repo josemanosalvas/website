@@ -12,7 +12,6 @@ export async function woolDevice(geometry, lost) {
     const canvas = new OffscreenCanvas(1, 1);
     const context = canvas.getContext('webgpu');
     const format = navigator.gpu.getPreferredCanvasFormat();
-    context.configure({ device, format, alphaMode: 'premultiplied' });
     const module = device.createShaderModule({ code });
     const render = (entryPoint, buffers = []) => device.createRenderPipelineAsync({
       layout: 'auto', vertex: { module, entryPoint, buffers },
@@ -57,12 +56,15 @@ export async function woolDevice(geometry, lost) {
       trim() {
         depth?.destroy();
         depth = null;
+        // Shrinking the canvas alone keeps the old surfaces until the next draw.
+        context.unconfigure();
         canvas.width = canvas.height = 1;
       },
       draw({ width, pointer, mode, seconds }) {
         if (width !== canvas.width || !depth) {
           canvas.width = width;
           canvas.height = Math.round(width * .475);
+          if (!depth) context.configure({ device, format, alphaMode: 'premultiplied' });
           depth?.destroy();
           depth = device.createTexture({ size: [width, canvas.height], format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT });
         }
