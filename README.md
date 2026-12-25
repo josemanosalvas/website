@@ -182,9 +182,9 @@ out=$(mktemp -d)
 
 The build checks that Brotli and gzip decompress to the exact page. The HTTP
 test serves the ZIP contents on loopback. Starter handles TLS before Apache.
-Redirect www and requests marked `X-Forwarded-Proto: http` to
-`https://josemanosalvas.ch`. Leave the bare domain alone if the header is
-absent. Each format has its own ETag. Browsers may reuse
+Redirect www and plain HTTP to `https://josemanosalvas.ch`. Starter marks
+secure requests with `X-Forwarded-Proto: https` and can omit the header on
+HTTP. Each format has its own ETag. Browsers may reuse
 the page for five minutes, then serve it for one more minute while checking
 for changes in the background.
 

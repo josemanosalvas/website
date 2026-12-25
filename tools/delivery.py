@@ -143,30 +143,29 @@ def check(connect, files, local=None):
 
 
 def redirects(local=None):
-    cases = [(HTTPConnection, HOST), (HTTPConnection, "www." + HOST),
-             (HTTPSConnection, "www." + HOST)]
-    for protocol, host in cases:
-        connection = local() if local else protocol(host, timeout=10)
-        try:
+    cases = [(HTTPConnection, HOST, None), (HTTPConnection, "www." + HOST, None),
+             (HTTPSConnection, "www." + HOST, "https")]
+    if local:
+        cases.append((HTTPConnection, HOST, "http"))
+    for protocol, host, forwarded in cases:
+        with closing(local() if local else protocol(host, timeout=10)) as connection:
             path = "/OFL.txt?from=hola%20sal%C3%BC"
             headers = {"Host": host}
-            if local:
-                headers["X-Forwarded-Proto"] = "https" if protocol is HTTPSConnection else "http"
+            if local and forwarded:
+                headers["X-Forwarded-Proto"] = forwarded
             connection.request("GET", path, headers=headers)
             response = connection.getresponse()
             assert response.status == 307, (host, response.status)
             assert response.getheader("Location") == f"https://{HOST}{path}", response.getheader("Location")
-        finally:
-            connection.close()
     print("Canonical redirects kept the path and query.")
     if local:
-        for extra in [{"X-Forwarded-Proto": "https"}, {}]:
-            with closing(local()) as connection:
-                connection.request("GET", "/", headers={"Host": HOST, "Accept-Encoding": BROWSER, **extra})
-                response = connection.getresponse()
-                assert response.status == 200 and not response.getheader("Location"), (extra, response.status)
-                assert response.getheader("Content-Encoding") == "br"
-        print("Forwarded HTTPS and missing protocol headers did not redirect the canonical host.")
+        with closing(local()) as connection:
+            connection.request("GET", "/", headers={"Host": HOST, "Accept-Encoding": BROWSER,
+                                                    "X-Forwarded-Proto": "https"})
+            response = connection.getresponse()
+            assert response.status == 200 and not response.getheader("Location"), response.status
+            assert response.getheader("Content-Encoding") == "br"
+        print("Forwarded HTTPS reached the canonical host without a redirect.")
 
 
 def main():

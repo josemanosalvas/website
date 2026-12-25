@@ -17,9 +17,9 @@
 </Files>
 
 RewriteEngine On
-# Starter terminates TLS upstream. Never infer HTTP from a missing header.
+# Starter marks HTTPS at the proxy and can omit the protocol on HTTP.
 RewriteCond %{HTTP_HOST} ^(www\.)?josemanosalvas\.ch(:[0-9]+)?$ [NC]
-RewriteCond %{HTTP:X-Forwarded-Proto} ^http$ [NC,OR]
+RewriteCond %{HTTPS}:%{HTTP:X-Forwarded-Proto} ^off:(http)?$ [NC,OR]
 RewriteCond %{HTTP_HOST} ^www\. [NC]
 RewriteRule ^ https://josemanosalvas.ch%{REQUEST_URI} [R=307,L,NE]
 
