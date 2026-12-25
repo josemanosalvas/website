@@ -18,8 +18,9 @@ Open **jm** to explore the objects. Escape returns to the same greeting.
 - **Engine** shows how the woolly o is drawn. Brush the fibres, see surface
   direction in colour with Normals, or turn the bare Mesh. Drag in any direction
   or use the arrow keys. A ring marks the keyboard position until the brush lifts.
-  Round trip averages up to 12 worker requests after setup. It excludes GPU
-  completion and display time. A dash means no worker timing is available.
+  Round trip averages up to 12 worker requests after setup. It includes any wait
+  for the previous frame on the GPU, but not the current one or display time.
+  A dash means no worker timing is available.
 
 The page works straight from disk. All type, code and shaders travel in one
 request. Reduced motion keeps the four views interactive without autoplay. Without
@@ -90,8 +91,9 @@ back an Andean condor spreads its wings over the sun.
 - The first wireframe compiles a small Rust module. WebAssembly SIMD processes
   two triangles at a time. Four radix passes group shared edges so each line is
   drawn once. The JavaScript fallback produces identical indices.
-- `main.js` keeps one frame in flight and stops at rest. `quality.js` adjusts
-  resolution between sequences. The footer clock sleeps in hidden tabs.
+- `main.js` keeps one frame in flight and stops at rest. The worker starts a frame
+  once the GPU has drawn the previous one. `quality.js` adjusts resolution between
+  sequences. The footer clock sleeps in hidden tabs.
 
 The Wasm file is checked in. To rebuild it and compare both implementations,
 run the following commands. The benchmark includes setup and copying the result.

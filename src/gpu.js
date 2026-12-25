@@ -48,6 +48,12 @@ export async function woolDevice(geometry, lost) {
     let depth;
     return {
       close: () => device.destroy(),
+      queued() {
+        let busy = true;
+        const done = () => { busy = false; };
+        device.queue.onSubmittedWorkDone().then(done, done);
+        return () => busy;
+      },
       draw({ width, pointer, mode, seconds }) {
         if (width !== canvas.width || !depth) {
           canvas.width = width;

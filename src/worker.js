@@ -30,7 +30,7 @@ export function work() {
   });
 
   if (stage) {
-    let gpu;
+    let gpu, queued, since = 0;
     function fallback() {
       if (gpu === null) return;
       gpu?.close();
@@ -39,6 +39,18 @@ export function work() {
     }
     canvas.addEventListener('webglcontextlost', () => postMessage(null));
     onmessage = ({ data }) => {
+      // The reply leaves before the GPU has drawn the image. Finish that one before starting
+      // the next, or a slow GPU collects old frames while the picture stands still.
+      const now = performance.now();
+      let late;
+      if (queued?.()) {
+        // After 3 s draw anyway, in case a browser never reports back.
+        if (now - since < 3000) return setTimeout(onmessage, 1, { data });
+      } else {
+        queued = null;
+        late = now - since > 25;
+        since = now;
+      }
       let image, pose;
       if (data.engine && data.mode !== 2) {
         if (gpu) {
@@ -70,6 +82,9 @@ export function work() {
         image = canvas.transferToImageBitmap();
       }
       postMessage({ image, pose }, [image]);
+      // Asking can delay this image by a refresh. A healthy GPU is only asked once per gesture,
+      // as a slow one keeps every frame after the first late.
+      if (late) queued = (pose.stats?.backend === 'WebGPU' ? gpu : stage).queued();
     };
     postMessage('ready');
 
