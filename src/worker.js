@@ -42,7 +42,7 @@ export function work() {
   }, opening);
 
   if (stage) {
-    let gpu, resting, lastDraw;
+    let gpu, resting, lastDraw, queued, since = 0;
     // Engine and the later changes need these. Wait until the greeting has been
     // still for longer than the pause between the two automatic changes.
     const later = Number(self.name) < 0 ? [] : ['fibres', 'disc'];
@@ -68,6 +68,18 @@ export function work() {
     onmessage = ({ data }) => {
       // The pipelines and buffers stay warm for the next visit to Engine.
       if (data === 'leave') return gpu?.trim();
+      // The reply leaves before the GPU has drawn the image. Finish that one before starting
+      // the next, or a slow GPU collects old frames while the picture stands still.
+      const now = performance.now();
+      let late;
+      if (queued?.()) {
+        // After 3 s draw anyway, in case a browser never reports back.
+        if (now - since < 3000) return setTimeout(onmessage, 1, { data });
+      } else {
+        queued = null;
+        late = now - since > 25;
+        since = now;
+      }
       let image, pose;
       if (data.engine && data.mode !== 2) {
         if (gpu) {
@@ -99,6 +111,9 @@ export function work() {
         image = canvas.transferToImageBitmap();
       }
       postMessage({ image, pose }, [image]);
+      // Asking can delay this image by a refresh. A healthy GPU is only asked once per gesture,
+      // as a slow one keeps every frame after the first late.
+      if (late) queued = (pose.stats?.backend === 'WebGPU' ? gpu : stage).queued();
       clearTimeout(resting);
       if (later.length) resting = setTimeout(rest, 600);
       if (lastDraw == null) setTimeout(trim, 30000);
