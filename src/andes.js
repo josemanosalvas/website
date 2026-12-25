@@ -92,7 +92,9 @@ export function andes(stage, { andes, day = .5, from, pointer, ink, held }) {
   if (!open) return pose;
   ground(draw, 0, 3.2 * open, .86 * open);
   const yaw = .16 * t + pointer.active * .065 * max(-1, min(1, pointer.x));
-  for (const [i, name] of ['sky', 'peak', 'valley', 'river'].entries()) {
+  // Nearest first, so each plate hides the next before it is shaded.
+  for (const i of [3, 2, 1, 0]) {
+    const name = ['sky', 'peak', 'valley', 'river'][i];
     const depth = [-.45, -.085, .11, .32][i] * open;
     const lift = open * (.75 + .25 * span(.38 + .06 * i, .8 + .06 * i));
     draw(name, material.andes, false,
