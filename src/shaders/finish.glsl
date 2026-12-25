@@ -11,6 +11,8 @@ uniform vec3 ink, hands, scale, origin, angle;
 uniform vec3 cursor, morph;
 uniform sampler2D inscription, arms;
 out vec4 color;
+// The studio as this surface reflects it. Sampled once, so the driver compiles it once.
+vec3 room;
 
 float light(vec3 ray, vec3 source, float focus) {
   return pow(max(dot(ray, normalize(source)), 0.), focus);
@@ -68,6 +70,15 @@ vec3 reflectedLetter(vec3 ray, vec3 base) {
   return mix(base, paint * (.69 + .21 * p.y + .33 * base), .84 * weight * neighbour.w * smoothstep(0., .16, along));
 }
 
+// Fine waviness in the clear coat only disturbs the reflected light.
+// Fade it out once the ripples project to less than a few pixels.
+vec3 waviness(vec3 ray) {
+  vec3 q = local * 336.;
+  float resolved = 1. - smoothstep(.8, 2.3, length(fwidth(q)));
+  vec3 ripple = sin(q + 1.45 * sin(1.17 * q.zxy));
+  return normalize(ray + .012 * resolved * ripple);
+}
+
 vec3 pigment(vec3 normal, vec3 ray, vec3 base) {
   float key = dot(normal, normalize(vec3(-.44, .77, .58)));
   float soft = .46 + .45 * key + .16 * max(-normal.y, 0.);
@@ -77,14 +88,8 @@ vec3 pigment(vec3 normal, vec3 ray, vec3 base) {
   body += mix(vec3(.29, .145, .08), vec3(.10, .055, .16), ink.r) * max(0., -normal.y);
   body += vec3(.22, .29, .44) * pow(1. - abs(normal.z), 4.) * smoothstep(.2, .9, normal.x);
   body += vec3(.14, .08, .06) * pow(max(0., key), 3.);
-  // Fine waviness in the clear coat only disturbs the reflected light.
-  // Fade it out once the ripples project to less than a few pixels.
-  vec3 q = local * 336.;
-  float resolved = 1. - smoothstep(.8, 2.3, length(fwidth(q)));
-  vec3 ripple = sin(q + 1.45 * sin(1.17 * q.zxy));
-  ray = normalize(ray + .012 * resolved * ripple);
   float rim = pow(clamp(1. - normal.z, 0., 1.), 4.);
-  body += (.061 + .28 * rim) * studio(ray);
+  body += (.061 + .28 * rim) * room;
   body += .075 * band(ray.y - .18 * ray.x, .08, .43, .14) * max(ray.z, 0.);
   body += vec3(.12, .065, .09) * (1. - normal.z);
   float window = band(ray.x + .23 * ray.y, -.87, -.3, .1) * band(ray.y, .38, .63, .095);
@@ -101,8 +106,8 @@ float grid(float v) {
   return 1. - smoothstep(0., fwidth(v) * 1.15, abs(fract(v + .5) - .5));
 }
 
-vec3 steel(vec3 ray) {
-  return .18 + .83 * studio(ray) * vec3(.95, .98, 1.);
+vec3 steel() {
+  return .18 + .83 * room * vec3(.95, .98, 1.);
 }
 
 // Brush lines follow the part, not the camera. Filter the fine pass as
@@ -113,7 +118,7 @@ vec3 aluminium(vec3 ray, float across) {
               + .034 * sin(957. * across + 1.4 * cos(261. * across)) * (1. - smoothstep(.001, .0027, pitch));
   float axis = ray.x + .18 * ray.y;
   float sweep = .20 * band(axis, -.51, -.03, .27) + .12 * band(axis, .54, .66, .11);
-  vec3 base = vec3(.32, .344, .375) + .51 * studio(ray) + sweep;
+  vec3 base = vec3(.32, .344, .375) + .51 * room + sweep;
   return base + grain * (.62 + 2.4 * sweep);
 }
 
@@ -156,9 +161,9 @@ vec3 dial(vec3 ray) {
   float disc = 1. - smoothstep(.029 - aa, .029 + aa, length(p - tip));
   float seconds = max(hand(p, hands.z, .202, .102, .0046, aa), disc);
   face = mix(face, red, seconds);
-  face = mix(face, red + .13 * studio(ray), 1. - smoothstep(.012 - aa, .012 + aa, r));
+  face = mix(face, red + .13 * room, 1. - smoothstep(.012 - aa, .012 + aa, r));
   float glass = band(p.y + .42 * p.x + .10 * ray.x, .025, .19, .017);
-  return face + .024 * studio(ray) + .038 * glass;
+  return face + .024 * room + .038 * glass;
 }
 
 // Two lines of tiny 3 by 5 lettering stamped above the clip.
@@ -175,10 +180,9 @@ float swissMade(vec2 p) {
   return col < 3 ? max(stamp, float((glyph >> (int(q.y) * 3 + col)) & 1)) : stamp;
 }
 
-vec3 pen(vec3 N, vec3 ray) {
+vec3 pen(vec3 N, vec3 c) {
   float h = local.y;
-  if (h <= -.472 || h > .457) return steel(ray) + .14 * N.y;
-  vec3 c = pigment(N, ray, vec3(.94, .026, .047));
+  if (h <= -.472 || h > .457) return steel() + .14 * N.y;
   if (local.z > .068) {
     float shade = band(h, .04, .362, .012) * (1. - smoothstep(.013, .042, abs(local.x - .012)));
     c *= 1. - .34 * shade * (1. - smoothstep(0., .21, construction));
@@ -194,10 +198,10 @@ vec3 pen(vec3 N, vec3 ray) {
 vec3 andean(vec3 N, vec3 ray) {
   float noon = sin(3.14159 * hands.x), x = local.x, y = local.y;
   float day = smoothstep(0., .82, noon);
-  vec3 brass = vec3(1., .67, .21) * (.25 + .91 * steel(ray) + .23 * N.y);
+  vec3 brass = vec3(1., .67, .21) * (.25 + .91 * steel() + .23 * N.y);
   if (morph.x == 1.) {
     vec3 gold = mix(vec3(1.25, .30, .05), vec3(1.12, .81, .04), day);
-    vec3 sun = gold * (.92 + .17 * N.y - .14 * N.x) + .11 * studio(ray);
+    vec3 sun = gold * (.92 + .17 * N.y - .14 * N.x) + .11 * room;
     sun += .52 * light(ray, vec3(-.36, .7, .65), 14.);
     return mix(brass, sun, smoothstep(.17, .52, N.z));
   }
@@ -254,7 +258,7 @@ vec3 andean(vec3 N, vec3 ray) {
   }
   // A narrow strip of light bends across the convex varnish as the plates tilt.
   float strip = x + .43 * y + .82 * ray.x + .12 * sin(4. * y);
-  c += .038 * studio(ray) + .076 * band(strip, -.66, -.51, .067);
+  c += .038 * room + .076 * band(strip, -.66, -.51, .067);
   c *= .65 + .35 * smoothstep(.91, .98, N.z);
   return mix(brass, c, smoothstep(.72, .89, N.z));
 }
@@ -284,8 +288,8 @@ vec3 landscape(vec3 ray) {
   vec3 green = mix(vec3(.02, .20, .22), vec3(.29, .63, .26), smoothstep(-.2, .85, p.x));
   c = mix(c, mix(water, green, smoothstep(-aa, aa, bank)), smoothstep(-aa, aa, -.272 - y));
   c *= 1. - .36 * smoothstep(.75, .94, r);
-  c += .058 * studio(ray) + .27 * light(ray, vec3(-.36, .6, .73), 35.);
-  vec3 rim = vec3(1., .68, .16) * (.55 + .94 * steel(ray));
+  c += .058 * room + .27 * light(ray, vec3(-.36, .6, .73), 35.);
+  vec3 rim = vec3(1., .68, .16) * (.55 + .94 * steel());
   return mix(c, rim, smoothstep(.91 - aa, .91 + aa, r));
 }
 
@@ -315,7 +319,7 @@ vec3 movement(vec3 ray) {
   vec2 p = local.xy;
   float r = length(p), a = atan(p.y, p.x);
   float pitch = fwidth(r);
-  vec3 metal = steel(ray);
+  vec3 metal = steel();
   vec3 gold = vec3(1., .71, .32) * (.34 + .89 * metal);
   if (finish == MAT_BEARING) {
     if (local.z < -.013) return gold;
@@ -442,19 +446,41 @@ void main() {
     color = vec4(.5 + .5 * normalize(normal), 1.);
     return;
   }
-  vec3 N = normalize(n);
+  // The condor is cut in flat facets. Everything else is smooth.
+  vec3 N = normalize(finish == MAT_CONDOR ? cross(dFdx(world), dFdy(world)) : n);
   float follow = cursor.z * .16 * exp(-2. * dot(delta, delta));
   vec3 eye = normalize(vec3(vec2(-world.x * .12, .12 - world.y * .12) + follow * delta, 1.));
   vec3 ray = reflect(-eye, N);
   vec3 red = vec3(.99, .044, .02);
   vec3 c;
+  // Choose the paint first. All the lacquered parts then share one coat and one reflection.
+  bool coat = true;
+  if (finish == MAT_LACQUER || finish == MAT_RED) c = red;
+  else if (finish == MAT_COBALT || finish == MAT_BLUE) c = vec3(.012, .19, .94);
+  else if (finish == MAT_YELLOW) c = vec3(1.1, .56 + .19 * N.y, .002);
+  else if (finish == MAT_PEN) {
+    c = vec3(.94, .026, .047);
+    coat = local.y > -.472 && local.y <= .457;
+  } else if (finish == MAT_ROTOR) {
+    // Three ivory inlays reveal the flywheel's spin, even when seen side-on.
+    float theta = atan(local.z, local.x) + .014 * time - .57 * angle.x + .65 * angle.y;
+    float h = abs(local.y);
+    float stripe = smoothstep(.91, .97, cos(3. * theta)) * (1. - smoothstep(.028, .032, h));
+    c = mix(red, vec3(1., .95, .88), stripe);
+    coat = h <= .055;
+  } else if (finish == MAT_STRIPES) {
+    float wrap = 39. * local.y + 12. * local.x + 14. * local.z + time * .016;
+    c = mix(red, vec3(1., .94, .91), smoothstep(.22, .32, sin(wrap)));
+  } else coat = false;
+  if (coat) ray = waviness(ray);
+  if (finish != MAT_FELT && finish != MAT_THREAD && finish != MAT_CLOTH && (finish != MAT_RIBBED || swiss))
+    room = studio(ray);
+  if (coat) c = pigment(N, ray, c);
   if (finish == MAT_CONDOR) {
-    vec3 facet = normalize(cross(dFdx(world), dFdy(world)));
-    vec3 shine = reflect(-eye, facet);
-    c = local * (.72 + .32 * facet.z + .21 * facet.y - .12 * facet.x);
-    c += .084 * studio(shine) + .13 * light(shine, vec3(-.36, .75, .58), 17.);
-    if (ink.r > .5) c += vec3(.22, .29, .44) * (.24 + .60 * abs(facet.y) + .29 * abs(facet.x));
-    c += vec3(.38, .27, .135) * pow(1. - abs(facet.z), 3.);
+    c = local * (.72 + .32 * N.z + .21 * N.y - .12 * N.x);
+    c += .084 * room + .13 * light(ray, vec3(-.36, .75, .58), 17.);
+    if (ink.r > .5) c += vec3(.22, .29, .44) * (.24 + .60 * abs(N.y) + .29 * abs(N.x));
+    c += vec3(.38, .27, .135) * pow(1. - abs(N.z), 3.);
   } else if (finish == MAT_ANDES) {
     c = andean(N, ray);
   } else if (finish >= MAT_CASE) {
@@ -462,10 +488,8 @@ void main() {
   } else if (finish == MAT_CHROME || finish == MAT_MIRROR) {
     vec3 clay = (swiss ? vec3(1., .58, .55) : vec3(.42, .73, 1.)) * (.79 + .22 * N.y - .13 * N.x);
     float polish = smoothstep(214., 282., time - local.x * 90.);
-    c = mix(clay, reflectedLetter(ray, studio(ray)), polish);
+    c = mix(clay, reflectedLetter(ray, room), polish);
     c = mix(c, vec3(.96), .36 * pow(1. - abs(dot(N, eye)), 4.));
-  } else if (finish == MAT_LACQUER || finish == MAT_RED) {
-    c = pigment(N, ray, red);
   } else if (finish == MAT_FELT || finish == MAT_THREAD) {
     float diffuse = clamp(.71 + .27 * n.y - .14 * n.x, 0., 1.);
     float depth = smoothstep(.11, .34, length(local.xy));
@@ -487,7 +511,7 @@ void main() {
     float face = smoothstep(.032, .036, abs(local.z));
     float shine = abs(cos(a - .71));
     float grain = .027 * cos(960. * r) * (1. - smoothstep(.001, .003, fwidth(r)));
-    vec3 metal = steel(ray);
+    vec3 metal = steel();
     vec3 brushed = vec3(.23, .25, .29) + .48 * pow(shine, 4.) + .27 * pow(abs(sin(a - .71)), 9.);
     brushed += .35 * metal + grain + .09 * N.y;
     c = mix(metal * 1.14, brushed, face);
@@ -505,38 +529,26 @@ void main() {
       c *= vec3(.66, .78, .98);
     }
   } else if (finish == MAT_ROTOR) {
-    // Three ivory inlays reveal the flywheel's spin, even when seen side-on.
-    float theta = atan(local.z, local.x) + .014 * time - .57 * angle.x + .65 * angle.y;
-    float h = abs(local.y);
-    float stripe = smoothstep(.91, .97, cos(3. * theta)) * (1. - smoothstep(.028, .032, h));
-    c = h > .055 ? steel(ray) : pigment(N, ray, mix(red, vec3(1., .95, .88), stripe));
-  } else if (finish == MAT_COBALT) {
-    c = pigment(N, ray, vec3(.012, .19, .94));
+    if (!coat) c = steel();
   } else if (finish == MAT_BLUE) {
-    c = pigment(N, ray, vec3(.012, .19, .94));
     float ripple = 46. * local.y + 3.6 * sin(5. * local.x - time * .008) + 15. * local.z;
     c += vec3(.16, .38, .48) * smoothstep(.84, .99, sin(ripple));
-  } else if (finish == MAT_YELLOW) {
-    c = pigment(N, ray, vec3(1.1, .56 + .19 * N.y, .002));
   } else if (finish == MAT_GOLD) {
-    vec3 metal = steel(ray);
+    vec3 metal = steel();
     c = vec3(1.32, .76, .075) * (.48 + .25 * N.y + .62 * metal) + .1 * metal;
   } else if (finish == MAT_LANDSCAPE) {
     c = landscape(ray);
   } else if (finish == MAT_PEN) {
-    c = pen(N, ray);
+    c = pen(N, c);
   } else if (finish == MAT_DIAL) {
     c = dial(ray);
   } else if (finish == MAT_STEEL) {
-    c = morph.z > 0. || scale.y < .16 ? aluminium(ray, local.y * scale.y) : steel(ray);
-  } else if (finish == MAT_STRIPES) {
-    float wrap = 39. * local.y + 12. * local.x + 14. * local.z + time * .016;
-    c = pigment(N, ray, mix(red, vec3(1., .94, .91), smoothstep(.22, .32, sin(wrap))));
+    c = morph.z > 0. || scale.y < .16 ? aluminium(ray, local.y * scale.y) : steel();
   } else if (finish == MAT_PEARL) {
     vec3 pearl = .6 + .4 * cos(4. * ray.y + 1.8 * ray.x + vec3(.2, 2., 4.));
-    c = mix(studio(ray), pearl, .40) + .115;
+    c = mix(room, pearl, .40) + .115;
     c += vec3(.35, .18, .08) * pow(1. - abs(dot(N, eye)), 3.);
-  } else {
+  } else if (finish == MAT_CLOTH) {
     if (swiss) {
       // Swiss flag, 32-unit grid. Each bar spans 20 units and is 6 wide.
       vec2 uv = abs(local.xy - .5) * 32.;
