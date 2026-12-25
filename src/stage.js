@@ -56,10 +56,12 @@ function flagPrint(gl, program) {
   gl.generateMipmap(gl.TEXTURE_2D);
 }
 
-export function renderer(canvas, build) {
+export function renderer(canvas, build, opening) {
   const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'low-power' });
   if (!gl) return null;
   const program = gl.createProgram();
+  const parallel = opening?.length && gl.getExtension('KHR_parallel_shader_compile');
+  const meshes = new Map(), edges = wireframe(() => decode(kernel));
   for (const [type, source] of [[gl.VERTEX_SHADER, shape], [gl.FRAGMENT_SHADER, finish]]) {
     const shader = gl.createShader(type);
     gl.shaderSource(shader, source);
@@ -71,6 +73,10 @@ export function renderer(canvas, build) {
   // Give the driver the shader work before rasterizing the dial lettering.
   gl.flush();
   dialPrint(gl);
+  // Fill the link wait with bounded batches. Never spin waiting for the driver.
+  while (parallel && opening.length && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
+    if (prepare(opening[0], performance.now() + 2)) opening.shift();
+  }
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     console.warn(gl.getProgramInfoLog(program));
     for (const shader of gl.getAttachedShaders(program)) console.warn(gl.getShaderInfoLog(shader));
@@ -87,7 +93,6 @@ export function renderer(canvas, build) {
   const morph = location('morph'), coverage = location('coverage');
   const wheelRadius = location('wheelRadius');
   const neighbour = location('neighbour'), toLocal = location('toLocal'), dye = location('dye');
-  const meshes = new Map(), edges = wireframe(() => decode(kernel));
   let capital, adjacent;
 
   function indices(data) {
@@ -183,7 +188,7 @@ export function renderer(canvas, build) {
     fit(width) {
       if (canvas.width === width) return;
       canvas.width = width;
-      canvas.height = Math.round(width * 1.52 / 3.2);
+      canvas.height = Math.max(1, Math.round(width * 1.52 / 3.2));
       gl.viewport(0, 0, width, canvas.height);
     },
     begin(wind, ms, pointer, color, clock, bend = 0, glass, showNormals = false) {
