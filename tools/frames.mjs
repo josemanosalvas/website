@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, freemem, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -12,7 +12,7 @@ Compares index.html with the one in commit REF (default HEAD), frame by frame, i
 Chrome. It covers the page at rest and four changes of greeting, with WebGL and without. It
 also fails if the new page logs an error, asks the network for anything, or has a character in
 its text that none of its own fonts has; it does not check the fonts a canvas draws with. The
-full run takes several minutes, --fast some seconds.
+full run takes a minute or more, --fast some seconds.
 
   --fast         compare pixels at rest only, and the heading's elements in every frame
   --diff DIR     save both pictures of every frame whose pixels differ, in a new or empty DIR
@@ -28,6 +28,9 @@ const mouse = { 481: [{ type: 'mouseMoved' }], 673: [{ type: 'mousePressed', ...
 
 const desktop = { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false };
 const phone = { width: 390, height: 844, deviceScaleFactor: 3, mobile: true };
+
+// A full run cuts a moving scene into parts this long, and compares them at the same time.
+const partLength = 217;
 
 // Measured without WebGL: two runs of one page differ by 1/255 in up to 15 pixels of a frame at 3x.
 const noise = { pixels: 16, delta: 2 };
@@ -76,8 +79,24 @@ function takeOverClock(webgl) {
       }
       return ran;
     },
-    runFrame() { for (const { fn } of callbacks.splice(0)) attempt(fn, [now]); },
-    wait: (ms) => new Promise((done) => { real.timeout(done, ms); }),
+    // Runs timers until none is due, and says if that ever came. `quiet` also waits that many real
+    // milliseconds with none due, for work this clock cannot see: loading fonts and decoding pictures.
+    async settle(quiet = 0) {
+      for (let idle = 0, rounds = 0; rounds < 4000; rounds++) {
+        const ran = this.runTimers();
+        if (!ran && (quiet ? idle >= quiet && document.fonts.status === 'loaded' : idle)) return true;
+        await this.wait(quiet && !ran ? 25 : 0);
+        idle = ran ? 0 : idle + 25;
+      }
+      return false;
+    },
+    async runFrame() {
+      for (const { fn } of callbacks.splice(0)) attempt(fn, [now]);
+      await this.wait(0);
+    },
+    // With no time to wait, lets everything that is ready run first. A real timer would add 4 ms.
+    wait: (ms) => (ms ? new Promise((done) => { real.timeout(done, ms); }) : scheduler.postTask(() => {}, { priority: 'background' })),
+    drawn: () => new Promise((done) => { real.raf(() => real.timeout(done)); }),   // one real frame
     // The compositor has drawn the page once two real frames have passed.
     painted: () => new Promise((done) => { real.raf(() => real.raf(done)); }),
   };
@@ -137,15 +156,18 @@ const chromeFlags = [
   '--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,CertificateTransparencyComponentUpdater',
   '--disk-cache-size=1', '--disable-gpu-shader-disk-cache', '--mute-audio', '--hide-scrollbars',
   '--force-color-profile=srgb', '--font-render-hinting=none', '--disable-lcd-text',
-  // Type drawn through the GPU path differs by a shade in a few edge pixels from run to run.
-  '--disable-gpu-rasterization',
+  // Through the GPU path a few edge pixels differ by a shade from run to run: of type drawn there,
+  // and on a busy machine of layers put together there. The second also takes twice as long.
+  '--disable-gpu-rasterization', '--disable-gpu-compositing',
   // Headless Chrome has WebGL only in software.
   '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
 ];
 
-function startChrome(path, folder) {
-  const profile = join(folder, 'profile');
+// How many Chromes this machine has room for: each keeps up to two cores busy and takes under 1 GB.
+const howMany = () => Math.max(1, Math.min(8, Math.floor(availableParallelism() / 2), Math.floor(freemem() / 2 ** 30)));
+
+function startChrome(path, profile) {
   mkdirSync(join(profile, 'tmp'), { recursive: true });
   // Chrome's lock socket goes in TMPDIR and its path must be short, so TMPDIR is relative.
   // The other settings keep crash reports and core files out of the home folder.
@@ -227,32 +249,43 @@ async function requireWebGL(chrome) {
 }
 
 // ---- one frame ----
-// Runs timers until none is due. `quiet` also waits that many real milliseconds with none due,
-// for work the replaced clock cannot see: loading fonts and decoding pictures.
-async function settle(tab, quiet = 0) {
-  for (let idle = 0, rounds = 0; rounds < 4000; rounds++) {
-    if (await tab.run(() => __clock.runTimers())) { idle = 0; continue; }
-    if (quiet ? idle >= quiet && await tab.run(() => document.fonts.status === 'loaded') : idle) return;
-    await tab.run((ms) => __clock.wait(ms), quiet ? 25 : 0);
-    idle += 25;
-  }
-  throw new Error('the page never came to rest');
+async function settle(tab, quiet) {
+  if (!await tab.run((ms) => __clock.settle(ms), quiet)) throw new Error('the page never came to rest');
 }
 
-async function useMouse(tab, events) {
-  const word = await tab.run(centreOfWord);
-  for (const event of events) await tab.send('Input.dispatchMouseEvent', { ...event, ...word });
+// Plays the frames from first to last in one call. Only the first may be one that uses the mouse.
+async function play(tab, first, last, draw = false) {
+  if (mouse[first]) {
+    await tab.run((ms) => __clock.set(ms), first * 1000 / fps);
+    const word = await tab.run(centreOfWord);
+    for (const event of mouse[first]) await tab.send('Input.dispatchMouseEvent', { ...event, ...word });
+  }
+  const settled = await tab.run(async (from, to, rate, drawn) => {
+    for (let frame = from; frame <= to; frame++) {
+      __clock.set(frame * 1000 / rate);
+      if (!await __clock.settle()) return false;
+      await __clock.runFrame();
+      if (drawn) await __clock.drawn();
+    }
+    return true;
+  }, first, last, fps, draw);
+  if (!settled) throw new Error('the page never came to rest');
+}
+
+// Brings a page that has just opened to where the frame before `first` leaves it. Every frame is
+// drawn on the way, because how Chrome draws a letter depends on the frames it has drawn before.
+async function catchUp(tab, first) {
+  const stops = [0, ...Object.keys(mouse).map(Number).filter((frame) => frame < first), first];
+  for (let n = 1; n < stops.length; n++) await play(tab, stops[n - 1], stops[n] - 1, true);
+  await tab.run(() => __clock.painted());
 }
 
 async function showFrame(tab, frame, withPicture) {
-  await tab.run((ms) => __clock.set(ms), frame * 1000 / fps);
-  if (mouse[frame]) await useMouse(tab, mouse[frame]);
-  await settle(tab);
-  await tab.run(() => __clock.runFrame());
+  await play(tab, frame, frame);
   const heading = await tab.run(readHeading);
   if (!withPicture) return { heading };
   await tab.run(() => __clock.painted());
-  const { data } = await tab.send('Page.captureScreenshot', { format: 'png' });
+  const { data } = await tab.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true });
   return { heading, picture: data };
 }
 
@@ -270,15 +303,22 @@ async function checkFonts(tab, selector) {
 }
 
 // ---- the comparison ----
-async function compareScene(chrome, urls, scene, withPictures, diffFolder) {
+function inParts(scene, fast) {
+  const withPictures = !fast || !scene.moving, length = fast ? scene.last + 1 : partLength;
+  return Array.from({ length: Math.ceil((scene.last + 1) / length) }, (_, n) => (
+    { scene, withPictures, first: n * length, last: Math.min((n + 1) * length - 1, scene.last), ...Promise.withResolvers() }));
+}
+
+async function comparePart(chrome, urls, { scene, withPictures, first, last }, diffFolder) {
   const [oldTab, newTab] = await Promise.all(urls.map((url) => openTab(chrome, url, scene)));
   const inBoth = (action) => Promise.all([oldTab, newTab].map(action));
   await inBoth((tab) => settle(tab, 300));
-  await checkFonts(newTab, 'body, body *');
+  if (!first) await checkFonts(newTab, 'body, body *');
+  await inBoth((tab) => catchUp(tab, first));
 
   const differing = [];
-  let firstDifference, glyphs;
-  for (let frame = 0; frame <= scene.last; frame++) {
+  let glyphs;
+  for (let frame = first; frame <= last; frame++) {
     const [before, after] = await inBoth((tab) => showFrame(tab, frame, withPictures));
     const glyphsNow = after.heading.filter((fact) => /, (text|class): /.test(fact)).join();
     if (glyphs !== glyphsNow) await checkFonts(newTab, 'h1, h1 *');
@@ -286,15 +326,21 @@ async function compareScene(chrome, urls, scene, withPictures, diffFolder) {
 
     const difference = differenceInHeading(before, after) ?? await differenceInPicture(newTab, before, after, scene);
     if (!difference) continue;
-    differing.push(frame);
-    firstDifference ??= difference;
+    differing.push({ frame, difference });
     if (diffFolder && before.picture !== after.picture) savePictures(join(diffFolder, `${scene.name} ${frame}`.replaceAll(' ', '-')), before, after);
   }
   await inBoth((tab) => tab.close());
+  return { differing, problems: [...newTab.problems] };
+}
 
-  const verdict = differing.length ? `differs in frames ${ranges(differing)}\n  frame ${differing[0]}: ${firstDifference}` : 'the same';
-  console.log(`${scene.name}: ${verdict}`);
-  return { matches: !differing.length, problems: newTab.problems };
+// Prints a scene's verdict once all its parts are compared.
+async function report({ name }, parts) {
+  const results = await Promise.all(parts.map((part) => part.promise));
+  const differing = results.flatMap((result) => result.differing), [first] = differing;
+  const frames = ranges(differing.map(({ frame }) => frame));
+  const verdict = first ? `differs in frames ${frames}\n  frame ${first.frame}: ${first.difference}` : 'the same';
+  console.log(`${name}: ${verdict}`);
+  return { matches: !first, problems: results.flatMap((result) => result.problems) };
 }
 
 function differenceInHeading(before, after) {
@@ -322,19 +368,22 @@ function ranges(frames) {
   return starts.map((start, n) => (start === ends[n] ? start : `${start}-${ends[n]}`)).join(', ');
 }
 
-async function comparePages(chrome, urls, { fast, diff }) {
-  try {
-    await requireWebGL(chrome);
-    const results = await Promise.all([
-      ...atRest.map((scene) => compareScene(chrome, urls, scene, true, diff)),
-      ...inMotion.map((scene) => compareScene(chrome, urls, scene, !fast, diff)),
-    ]);
-    const problems = new Set(results.flatMap((result) => [...result.problems]));
-    problems.forEach((problem) => console.log(problem));
-    return results.every((result) => result.matches) && !problems.size;
-  } finally {
-    await chrome.stop();
-  }
+async function comparePages(chromes, urls, { fast, diff }) {
+  const scenes = [...atRest, ...inMotion].map((scene) => ({ scene, parts: inParts(scene, fast) }));
+  const queue = scenes.toReversed().flatMap(({ parts }) => parts);   // the longest first
+  const work = async (chrome) => {
+    for (let part; part = queue.shift();) part.resolve(await comparePart(chrome, urls, part, diff));
+  };
+  const [results] = await Promise.all([
+    Promise.all(scenes.map(({ scene, parts }) => report(scene, parts))),
+    ...chromes.map(async (chrome) => {
+      await requireWebGL(chrome);
+      await Promise.all([work(chrome), work(chrome)]);   // one fills the other's waits
+    }),
+  ]);
+  const problems = new Set(results.flatMap((result) => result.problems));
+  problems.forEach((problem) => console.log(problem));
+  return results.every((result) => result.matches) && !problems.size;
 }
 
 // ---- the command ----
@@ -362,17 +411,19 @@ async function main() {
   }
 
   const chromePath = findChrome(options.chrome ?? process.env.CHROME);
-  let chrome, interrupted;
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { interrupted = true; chrome?.stop(); });
+  let chromes = [], interrupted;
+  const stop = () => Promise.all(chromes.map((chrome) => chrome.stop()));
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { interrupted = true; stop(); });
   const folder = mkdtempSync(join(tmpdir(), 'frames-'));
   try {
     const urls = preparePages(ref, options.page, folder);
-    chrome = startChrome(chromePath, folder);
-    process.exitCode = await comparePages(chrome, urls, options) ? 0 : 1;
+    chromes = Array.from({ length: howMany() }, (_, n) => startChrome(chromePath, join(folder, `profile${n}`)));
+    process.exitCode = await comparePages(chromes, urls, options) ? 0 : 1;
   } catch (error) {
     await new Promise(setImmediate);   // a signal that came while build.py --check ran is only seen now
     throw interrupted ? new Error('interrupted') : error;
   } finally {
+    await stop();
     rmSync(folder, { recursive: true, force: true });
   }
 }
