@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 from html.parser import HTMLParser
+from itertools import permutations
 from pathlib import Path
 from typing import NamedTuple
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
@@ -287,11 +288,18 @@ def build(outlines=False):
 
     links = re.findall(r'<link rel="stylesheet" href="([^"]+)">', page)
     scripts = re.findall(r'<script src="([^"]+)"></script>', page)
-    if len(links) != 1 or len(scripts) != 2 or len(re.findall(r"<script\b", page)) != 2:
-        stop('src/page.html must have one <link rel="stylesheet" href="…"> and two <script src="…"></script>, '
-             "and no other script")
-    style = "\n".join([*map(face_rule, FACES, cuts), (SRC / links[0]).read_text(encoding="utf-8")])
-    page = page.replace(f'<link rel="stylesheet" href="{links[0]}">', f"<style>{style}</style>")
+    if links != ["page.css", "explore.css"] or scripts != ["theme.js", "entry.js"] or page.count("<script") != 2:
+        stop("Expected the greeting and explorer styles, theme and entry scripts in src/page.html")
+    # Delay faces used exclusively by the animated letters until after the footer.
+    first, late = [], []
+    for face, data in zip(FACES, cuts):
+        rules = late if all(key.startswith("glyph.") for key in face.draws) else first
+        rules.append(face_rule(face, data))
+    for link, rules in zip(links, [first, late]):
+        style = (SRC / link).read_text(encoding="utf-8")
+        fonts = "".join(rules)
+        style = fonts + style if link == "page.css" else style + fonts
+        page = page.replace(f'<link rel="stylesheet" href="{link}">', f"<style>{style}</style>")
     # esbuild reads shaders as text, so it bundles a copy of src/ in which they are already minified.
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder) / "src"
@@ -317,6 +325,8 @@ def build(outlines=False):
 
     page = minify_html.minify(page, minify_css=True)
     built = page.encode()
+    if not outlines:
+        built = order_fonts(built)
     fetched, styles = [], []
 
     class Fetches(HTMLParser):
@@ -345,6 +355,27 @@ def build(outlines=False):
         stop(f"the build cannot tell that the page fetches nothing for {', '.join(fetched)}: "
              "everything the page loads must be inside it, as a data: URI")
     return built, sum(map(len, cuts))
+
+
+def order_fonts(page):
+    # Only reorder independent @font-face rules within the same stylesheet.
+    first, late = [re.findall(rb"@font-face\{[^}]+\}", sheet)
+                   for sheet in re.findall(rb"<style>(.*?)</style>", page, re.S)]
+    if (len(first), len(late)) != (3, 2) or any(b"".join(group) not in page for group in [first, late]):
+        stop("Expected three adjacent greeting faces and two adjacent animation faces")
+
+    def candidates():
+        for start in permutations(first):
+            head = page.replace(b"".join(first), b"".join(start))
+            for end in permutations(late):
+                html = head.replace(b"".join(late), b"".join(end))
+                wire = brotli.compress(html, mode=brotli.MODE_TEXT, quality=11)
+                if b"</footer>" in brotli.Decompressor().process(wire[:16384]):
+                    yield len(wire), html
+    best = min(candidates(), default=None)
+    if not best:
+        stop("The greeting and footer no longer fit in the first 16 KiB of Brotli")
+    return best[1]
 
 
 def compress(built):

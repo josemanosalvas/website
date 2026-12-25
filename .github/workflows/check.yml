@@ -23,6 +23,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends apache2-bin
           fi
           ./tools/delivery.py "$RUNNER_TEMP/homepage.zip"
+      - run: ./tools/frames.mjs --cold "$RUNNER_TEMP/homepage"
       - run: node --test tools/*.test.mjs
       - run: ./tools/frames.mjs --interactions
       - run: ./tools/frames.mjs --swiftshader

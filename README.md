@@ -36,7 +36,10 @@ node --test tools/*.test.mjs
 ```
 
 The build inlines geometry and material constants and shortens private names
-across the shaders and JavaScript. Commit `index.html` with the source.
+across the shaders and JavaScript. It tries all 12 orders of the three greeting
+fonts and two animation fonts within their groups. It keeps the smallest
+Brotli result that reaches the footer within 16 KiB.
+Commit `index.html` with the source.
 The check also catches untracked files in `src/` and `tools/`.
 
 ## Performance
@@ -81,7 +84,8 @@ back an Andean condor spreads its wings over the sun.
   samples Bern time once so the hands retrace their path. In `watch.js`, tooth
   counts set the spacing and angular speed of four interlocking gears. Each rim
   and its six solid spokes share one draw call.
-- `worker.js` builds meshes in batches and draws with WebGL 2. A gesture can
+- `worker.js` builds meshes in batches and draws with WebGL 2. When the driver
+  supports parallel compilation, mesh work starts while shaders link. A gesture can
   finish an incomplete mesh on demand. Each wool fibre takes 36 bytes in the
   vertex buffer. If only the page can draw, the worker transfers its buffers there.
 - Only Engine asks for WebGPU. A compute pass advances a damped spring per
@@ -90,8 +94,11 @@ back an Andean condor spreads its wings over the sun.
 - The first wireframe compiles a small Rust module. WebAssembly SIMD processes
   two triangles at a time. Four radix passes group shared edges so each line is
   drawn once. The JavaScript fallback produces identical indices.
-- `main.js` keeps one frame in flight and stops at rest. `quality.js` adjusts
-  resolution between sequences. The footer clock sleeps in hidden tabs.
+- `main.js` keeps one frame in flight and stops at rest. After 30 seconds
+  of inactivity the renderer shrinks unused surfaces to one pixel and keeps
+  the meshes ready. The footer clock sleeps in hidden tabs.
+- `quality.js` estimates 60, 90, 120 or 144 Hz from four consistent frame
+  intervals. It changes resolution only between gestures or sequences.
 
 The Wasm file is checked in. To rebuild it and compare both implementations,
 run the following commands. The benchmark includes setup and copying the result.
@@ -170,11 +177,18 @@ test it locally with Apache 2.4 (`apache2-bin` on Ubuntu, `httpd` on Fedora).
 out=$(mktemp -d)
 ./tools/build.py --release "$out/homepage"
 ./tools/delivery.py "$out/homepage.zip"
+./tools/frames.mjs --cold "$out/homepage"
 ```
 
 The build checks that Brotli and gzip decompress to the exact page. The HTTP
-test serves the ZIP contents on loopback. Each format has its own ETag.
-Browsers may reuse the page for five minutes before checking for changes.
+test serves the ZIP contents on loopback. HTTP and www redirect to
+`https://josemanosalvas.ch`. Each format has its own ETag. Browsers may reuse
+the page for five minutes, then serve it for one more minute while checking
+for changes in the background.
+
+`--cold` pauses each compressed response after 16 KiB. It checks that Chrome
+paints the greeting and email link, then releases the remaining bytes and
+checks for layout shifts on desktop and phone.
 
 Extract the ZIP. In Infomaniak Web FTP, show hidden files. Upload `index.html`,
 `index.html.br`, `index.html.gz` and `OFL.txt` to the web root together, then

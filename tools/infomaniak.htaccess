@@ -2,7 +2,7 @@
 <FilesMatch "^index\.html(\.br|\.gz)?$">
     SetEnv no-gzip 1
     SetEnv no-brotli 1
-    Header set Cache-Control "public, max-age=300, must-revalidate"
+    Header set Cache-Control "public, max-age=300, stale-while-revalidate=60"
     Header merge Vary Accept-Encoding
 </FilesMatch>
 <Files "index.html.br">
@@ -17,6 +17,12 @@
 </Files>
 
 RewriteEngine On
+# Keep local tests and hosting previews on their own origins.
+RewriteCond %{HTTP_HOST} ^(www\.)?josemanosalvas\.ch(:[0-9]+)?$ [NC]
+RewriteCond %{HTTPS} off [OR]
+RewriteCond %{HTTP_HOST} ^www\. [NC]
+RewriteRule ^ https://josemanosalvas.ch%{REQUEST_URI} [R=308,L,NE]
+
 RewriteRule !^(?:index\.html)?$ - [L]
 RewriteCond %{REQUEST_FILENAME} ^(.*/)
 RewriteRule ^ - [E=page:%1index.html]

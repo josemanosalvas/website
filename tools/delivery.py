@@ -14,6 +14,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parent.parent
 BROWSER = "gzip, deflate, br, zstd"
+HOST = "josemanosalvas.ch"
 VARIANTS = {"br": "index.html.br", "gzip": "index.html.gz", "identity": "index.html"}
 
 
@@ -93,7 +94,7 @@ def check(connect, files, local=None):
                 f"{path} requested {accept!r}, expected {expected}, received {encoding or 'identity'}"
             )
         cache = response.getheader("Cache-Control")
-        assert cache == "public, max-age=300, must-revalidate", (path, "Cache-Control", cache)
+        assert cache == "public, max-age=300, stale-while-revalidate=60", (path, "Cache-Control", cache)
         vary = response.getheader("Vary", "")
         assert "accept-encoding" in vary.lower().replace(" ", "").split(","), (path, "Vary", vary)
         assert not response.getheader("Content-Language"), (path, response.getheader("Content-Language"))
@@ -141,6 +142,23 @@ def check(connect, files, local=None):
         print("Missing compressed files fell back to the next available format.")
 
 
+def redirects(local=None):
+    cases = [(HTTPConnection, HOST), (HTTPConnection, "www." + HOST)]
+    if not local:
+        cases.append((HTTPSConnection, "www." + HOST))
+    for protocol, host in cases:
+        connection = local() if local else protocol(host, timeout=10)
+        try:
+            path = "/OFL.txt?from=hola%20sal%C3%BC"
+            connection.request("GET", path, headers={"Host": host})
+            response = connection.getresponse()
+            assert response.status == 308, (host, response.status)
+            assert response.getheader("Location") == f"https://{HOST}{path}", response.getheader("Location")
+        finally:
+            connection.close()
+    print("Canonical redirects kept the path and query.")
+
+
 def main():
     if not __debug__:
         raise SystemExit("Enable Python assertions to run the HTTP tests.")
@@ -155,7 +173,8 @@ def main():
         assert files[name] == (ROOT / name).read_bytes(), name
     assert files[".htaccess"] == (ROOT / "tools/infomaniak.htaccess").read_bytes()
     if args.live:
-        check(lambda: HTTPSConnection("josemanosalvas.ch", timeout=15), files)
+        check(lambda: HTTPSConnection(HOST, timeout=15), files)
+        redirects()
         return
     with tempfile.TemporaryDirectory() as work:
         folder = Path(work)
@@ -164,6 +183,7 @@ def main():
         for name, data in files.items():
             (site / name).write_bytes(data)
         with apache(folder) as connect:
+            redirects(connect)
             check(connect, files, site)
 
 

@@ -18,7 +18,7 @@ test('vertex and triangle buffers fit the phone and desktop budgets', t => {
 });
 
 test('slow frames lower detail only between takes, fast runs recover it', () => {
-  for (const hz of [60, 120]) {
+  for (const hz of [60, 90, 120, 144]) {
     const q = quality(), frame = 1000 / hz;
     const pixels = () => q.pixels(960, 2);
     const initial = pixels();
@@ -35,6 +35,22 @@ test('slow frames lower detail only between takes, fast runs recover it', () => 
     }
     assert.ok(pixels() >= 960);
     assert.ok(q.pixels(1088, 4) <= 2304);
+  }
+});
+
+test('resolution follows a sustained refresh change, ignoring a single catch-up tick', () => {
+  for (const [hz, headroom, overload] of [[90, 9, 10], [120, 7, 8], [144, 6, 7]]) {
+    const q = quality();
+    function run(cost, rate) {
+      for (let i = 0; i < 40; i++) q.sample(cost, 1000 / rate);
+      q.settle();
+      return q.pixels(960, 2);
+    }
+    assert.equal(run(headroom, hz), 1920);
+    assert.ok(run(overload, hz) < 1920);
+    assert.equal(run(1, 60), 1920);
+    q.sample(1, 7);
+    assert.equal(run(12, 60), 1920);
   }
 });
 

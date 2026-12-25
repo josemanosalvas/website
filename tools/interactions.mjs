@@ -68,6 +68,8 @@ export async function checkInteraction(moving, webgl) {
     await tick(16);
     await tick();
     check(canvas.hidden && !__clock.scheduled(), 'Hover did not return to ink');
+    await tick(30001);
+    check(canvas.width === 1 && canvas.height === 1, 'Idle greeting retained its full-size bitmap');
 
     // Exercise all four transitions so the subsequent flag checks start
     // at the first clock again.
@@ -321,12 +323,34 @@ export function allowDeviceLoss(software) {
       });
     }
     let device;
+    // Advance only the idle deadline. The actual WebGL and WebGPU targets
+    // must shrink, and the next brush stroke must recreate them.
+    const surfaces = new Set();
+    const get = OffscreenCanvas.prototype.getContext;
+    OffscreenCanvas.prototype.getContext = function (type, ...args) {
+      if (type === 'webgl2' || type === 'webgpu') surfaces.add(this);
+      return get.call(this, type, ...args);
+    };
+    let idle, offset = 0;
+    const timer = self.setTimeout, now = performance.now.bind(performance);
+    performance.now = () => now() + offset;
+    self.setTimeout = (fn, ms, ...args) => {
+      if (ms !== 30000) return timer(fn, ms, ...args);
+      idle = fn;
+    };
     const request = GPUAdapter.prototype.requestDevice;
     GPUAdapter.prototype.requestDevice = async function (...args) {
       device = await request.apply(this, args);
       return device;
     };
     self.addEventListener('message', e => {
+      if (e.data === 'idle') {
+        e.stopImmediatePropagation();
+        offset += 30001;
+        idle?.();
+        e.ports[0].postMessage([...surfaces].map(c => [c.width, c.height]));
+        return;
+      }
       if (e.data !== 'lose-device') return;
       e.stopImmediatePropagation();
       device.destroy();
@@ -337,6 +361,11 @@ export function allowDeviceLoss(software) {
     url(new Blob(['(' + capture + ')(' + software + ');', blob], { type: blob.type })) : url(blob);
   const send = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function (...args) {
+    window.expireSurfaces = () => new Promise(resolve => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = e => { port1.close(); resolve(e.data); };
+      Object.getPrototypeOf(Worker.prototype).postMessage.call(this, 'idle', [port2]);
+    });
     window.loseDevice = () => Object.getPrototypeOf(Worker.prototype).postMessage.call(this, 'lose-device');
     send.apply(this, args);
   };
@@ -388,6 +417,10 @@ export async function checkGPU() {
     }
   }
   await checkRest();
+  const surfaces = await Promise.race([window.expireSurfaces(), __clock.wait(5000)]);
+  if (!surfaces) throw Error('Idle renderer did not reply');
+  if (surfaces.length !== 2 || surfaces.flat().some(size => size !== 1)) throw Error('Idle renderer kept ' + surfaces);
+  if (snapshot().some((v, i) => v !== before[i])) throw Error('Idle cleanup blanked the visible wool');
   $('.passes button').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
   await frame();
   await frame(300);
