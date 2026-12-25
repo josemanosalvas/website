@@ -1,4 +1,5 @@
 import { pitch } from './watch.js';
+import { closed } from './models.js';
 import finishes from './materials.json' with { type: 'json' };
 import { arms, palette } from './ecuador.palette';
 import shape from './shaders/shape.glsl';
@@ -106,7 +107,7 @@ export function renderer(canvas, build) {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, 3, packed ? gl.SHORT : gl.FLOAT, packed, stride, i * stride / 2);
     }
-    const mesh = { vao, count: faces?.length ?? points.length / 6, triangles: faces && indices(faces) };
+    const mesh = { vao, closed: closed.test(name), count: faces?.length ?? points.length / 6, triangles: faces && indices(faces) };
     if (name === 'dot' || /^[HSolau]$/.test(name)) mesh.faces = faces;
     if (name.startsWith('wheel')) mesh.radius = pitch * Number(name.slice(5));
     meshes.set(name, mesh);
@@ -137,6 +138,9 @@ export function renderer(canvas, build) {
     gl.bindVertexArray(mesh.vao);
     if (mesh.radius) gl.uniform1f(wheelRadius, mesh.radius);
     shadows(paint === finishes.shadow);
+    // The near side covers the far side. Only an opening dial shows both.
+    if (mesh.closed && !(opening && name === 'dial')) gl.enable(gl.CULL_FACE);
+    else gl.disable(gl.CULL_FACE);
     gl.uniform1i(material, paint);
     gl.uniform1i(swiss, country);
     gl.uniform3fv(origin, position);
