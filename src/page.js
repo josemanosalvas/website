@@ -48,7 +48,10 @@ export function header() {
     // changes and at each minute, with no JavaScript animation loop.
     if (!reduced && clock.animate && (!s || !hands[2].getAnimations().length)) {
       cancelSweep();
-      hands[2].animate([{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)', offset: 58 / 60 },
+      // The tip moves about one CSS pixel per second. Steps of a tenth of a device pixel
+      // look as smooth, and Chrome then presents about 10 frames a second at 1x, not 60.
+      const easing = `steps(${Math.ceil(580 * devicePixelRatio)})`;
+      hands[2].animate([{ transform: 'rotate(0turn)', easing }, { transform: 'rotate(1turn)', offset: 58 / 60 },
         { transform: 'rotate(1turn)' }], { duration: 60000, delay: -1000 * s - now.getMilliseconds() });
     }
     tick = setTimeout(tellTime, (reduced ? 60 - s : 1) * 1000 - now.getMilliseconds());
