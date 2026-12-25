@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,19 +9,25 @@ import { parseArgs } from 'node:util';
 const usage = `usage: ./tools/frames.mjs [REF] [--fast] [--diff DIR] [--page FILE] [--chrome PATH]
 
 Compares index.html with the one in commit REF (default HEAD), frame by frame, in headless
-Chrome. It covers the page at rest and four changes of greeting, with WebGL and without. It
+Chrome. It covers the greeting at rest, on opening, on hover and on click, with WebGL and without. It
 also fails if the new page logs an error, asks the network for anything, or has a character in
-its text that none of its own fonts has; it does not check the fonts a canvas draws with. The
-full run takes several minutes, --fast some seconds.
+its custom type that falls back to a system font. The full run takes several minutes.
 
+  --device FILE   write an offline device test with browser and 120 Hz workload modes
+  --inspect FILE  write a standalone frame inspector using the local index.html
+  --interactions exercise the controls, accessibility, reduced motion and WebGL fallback
+  --webgpu       require hardware WebGPU, brush the wool and check it settles
+  --swiftshader  run the WebGPU test on Chromium’s software adapter for CI
+  --profile      measure the live opening on this computer using the system graphics driver
+  --letters      check letter outlines and reversals against the resting SVG in this checkout
   --fast         compare pixels at rest only, and the heading's elements in every frame
-  --diff DIR     save both pictures of every frame whose pixels differ, in a new or empty DIR
+  --diff DIR     save changed frames in a new or empty DIR. With --fast, save the first of each range.
   --page FILE    check FILE instead of index.html, and skip ./tools/build.py --check
   --chrome PATH  the Chrome to use (default: $CHROME, then the Flatpak, then the PATH)
 
 Exit status: 0 the pages match, 1 they do not, 2 they could not be compared.`;
 
-// The page plays two changes by itself. Pointing at the word plays a third, and a click a fourth.
+// Leave the opening alone, then point at the word and click it.
 const fps = 60, lastFrame = 864;
 const click = { button: 'left', clickCount: 1 };
 const mouse = { 481: [{ type: 'mouseMoved' }], 673: [{ type: 'mousePressed', ...click }, { type: 'mouseReleased', ...click }] };
@@ -44,8 +50,13 @@ const inMotion = [[desktop, 'light'], [phone, 'dark']].flatMap(([view, scheme]) 
 // ---- run inside the page ----
 // Replaces the page's clock before its scripts run. Time then moves only when this tool moves it,
 // so a frame is the same however slow the machine.
-function takeOverClock(webgl) {
+function takeOverClock(webgl, inspector = false) {
   if (window.__clock) return;
+  if (inspector) {
+    // No autoplay here. An explicit seek should work with reduced motion too.
+    const media = window.matchMedia.bind(window);
+    window.matchMedia = query => media(query.includes('prefers-reduced-motion') ? 'not all' : query);
+  }
   const real = { timeout: setTimeout.bind(window), raf: requestAnimationFrame.bind(window) };
   const timers = new Map();
   let now = 0, ids = 0, callbacks = [];
@@ -64,8 +75,45 @@ function takeOverClock(webgl) {
       return /webgl/.test(kind) ? null : getContext.call(this, kind, ...rest);
     };
   }
+  // Each request has one reply, including the initial mesh build. Wait for it before sampling.
+  let pending = 0;
+  window.Worker = !webgl ? undefined : class extends Worker {
+    constructor(...args) {
+      super(...args);
+      pending++;
+      this.addEventListener('message', ({ data }) => {
+        if (data === 'refresh') return;
+        pending--;
+        if (!data) console.error('3D renderer failed to start');
+      });
+      this.addEventListener('error', e => { pending = 0; console.error(e.message); });
+    }
+    postMessage(...args) { pending++; super.postMessage(...args); }
+  };
+  // The second hand uses Web Animations. The invitation fades in via CSS,
+  // which bypasses Element.animate and would otherwise follow wall time.
+  function sync(animation) {
+    animation.pause();
+    animation.startAt = now;
+    animation.currentTime = 0;
+    return animation;
+  }
+  const animate = Element.prototype.animate;
+  Element.prototype.animate = function (...args) {
+    return sync(animate.apply(this, args));
+  };
   window.__clock = {
-    set: (ms) => { now = ms; },
+    async rendered() {
+      for (let i = 0; pending && i < 3000; i++) await this.wait(5);
+      if (pending) throw new Error('No reply from the renderer');
+    },
+    set(ms) {
+      now = ms;
+      for (const anim of document.getAnimations()) {
+        if (anim.startAt !== undefined) anim.currentTime = now - anim.startAt;
+        else if (anim.animationName === 'invite') sync(anim);
+      }
+    },
     runTimers() {
       let ran = 0;
       for (; ran < 10000; ran++) {
@@ -76,7 +124,12 @@ function takeOverClock(webgl) {
       }
       return ran;
     },
-    runFrame() { for (const { fn } of callbacks.splice(0)) attempt(fn, [now]); },
+    scheduled: () => callbacks.length,
+    runFrame() {
+      for (const { fn } of callbacks.splice(0)) attempt(fn, [now]);
+      // A frame callback can start the invitation before the next clock tick.
+      this.set(now);
+    },
     wait: (ms) => new Promise((done) => { real.timeout(done, ms); }),
     // The compositor has drawn the page once two real frames have passed.
     painted: () => new Promise((done) => { real.raf(() => real.raf(done)); }),
@@ -88,6 +141,7 @@ function readHeading() {
   return [...document.querySelectorAll('h1, h1 *, canvas')].flatMap((element, n) => {
     const facts = {
       text: [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.data).join(''),
+      hidden: element.hidden ? 'yes' : '',
       class: [...element.classList].sort().join(' '),
       canvas: element.localName === 'canvas' ? (element.hidden ? 'hidden' : `${element.width}x${element.height}`) : '',
     };
@@ -139,17 +193,26 @@ const chromeFlags = [
   '--force-color-profile=srgb', '--font-render-hinting=none', '--disable-lcd-text',
   // Type drawn through the GPU path differs by a shade in a few edge pixels from run to run.
   '--disable-gpu-rasterization',
-  // Headless Chrome has WebGL only in software.
+  // Repaint the complete stroke. Skia clips curves differently at dirty tile boundaries.
+  '--disable-partial-raster',
+  // Use a fixed software rasterizer for pixel comparisons.
   '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
 ];
 
-function startChrome(path, folder) {
+function startChrome(path, folder, native, swiftshader) {
   const profile = join(folder, 'profile');
   mkdirSync(join(profile, 'tmp'), { recursive: true });
   // Chrome's lock socket goes in TMPDIR and its path must be short, so TMPDIR is relative.
   // The other settings keep crash reports and core files out of the home folder.
-  const chrome = spawn('/bin/sh', ['-c', 'ulimit -c 0; exec "$0" "$@"', path, `--user-data-dir=${profile}`, ...chromeFlags], {
+  const flags = native ? [...chromeFlags.filter(f => !f.startsWith('--use-angle') &&
+    !['--disable-gpu-rasterization', '--enable-unsafe-swiftshader', '--disable-gpu-shader-disk-cache',
+      '--disable-partial-raster', '--disk-cache-size=1'].includes(f)), '--enable-gpu',
+    ...(process.platform === 'linux' ? ['--use-angle=gl'] : [])] : swiftshader ?
+      [...chromeFlags.filter(f => f !== '--disable-gpu-rasterization'), '--enable-gpu',
+        '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader',
+        '--enable-features=Vulkan', '--use-vulkan=swiftshader'] : chromeFlags;
+  const chrome = spawn('/bin/sh', ['-c', 'ulimit -c 0; exec "$0" "$@"', path, `--user-data-dir=${profile}`, ...flags], {
     stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], cwd: profile, detached: true,
     env: { ...process.env, TMPDIR: 'tmp', CHROME_CONFIG_HOME: profile, BREAKPAD_DUMP_LOCATION: join(profile, 'crash') },
   });
@@ -182,7 +245,7 @@ function startChrome(path, folder) {
   return { send, listen: (listener) => listeners.add(listener), stop };
 }
 
-async function openTab(chrome, url, { view, scheme, moving, webgl }) {
+async function openTab(chrome, url, { view, scheme, moving, webgl, instrument, setup }) {
   const { targetId } = await chrome.send('Target.createTarget', { url: 'about:blank', newWindow: true });
   const { sessionId } = await chrome.send('Target.attachToTarget', { targetId, flatten: true });
   const send = (method, params) => chrome.send(method, params, sessionId);
@@ -200,7 +263,7 @@ async function openTab(chrome, url, { view, scheme, moving, webgl }) {
     if (method === 'Page.loadEventFired') load.resolve();
     if (method === 'Runtime.exceptionThrown') problems.add(`page error: ${describe(params.exceptionDetails.exception)}`);
     if (method === 'Runtime.consoleAPICalled' && params.type === 'error') problems.add(`page error: ${params.args.map(describe).join(' ')}`);
-    if (method === 'Network.requestWillBeSent' && ![url, 'data:'].some((own) => params.request.url.startsWith(own))) {
+    if (method === 'Network.requestWillBeSent' && ![url, 'data:', 'blob:'].some((own) => params.request.url.startsWith(own))) {
       problems.add(`network request: ${params.request.url}`);
     }
   });
@@ -209,7 +272,9 @@ async function openTab(chrome, url, { view, scheme, moving, webgl }) {
   const media = { 'prefers-color-scheme': scheme, 'prefers-reduced-motion': moving ? 'no-preference' : 'reduce' };
   await send('Emulation.setEmulatedMedia', { features: Object.entries(media).map(([name, value]) => ({ name, value })) });
   await send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${takeOverClock})(${webgl})` });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(${instrument || takeOverClock})(${webgl})` });
+  if (setup) await send('Page.addScriptToEvaluateOnNewDocument', { source: setup });
+  if (instrument) await send('Performance.enable', { timeDomain: 'threadTicks' });
   await send('Page.navigate', { url });
   await load.promise;
   return { send, run, problems, close: () => chrome.send('Target.closeTarget', { targetId }) };
@@ -248,12 +313,48 @@ async function showFrame(tab, frame, withPicture) {
   await tab.run((ms) => __clock.set(ms), frame * 1000 / fps);
   if (mouse[frame]) await useMouse(tab, mouse[frame]);
   await settle(tab);
-  await tab.run(() => __clock.runFrame());
+  await tab.run(() => { __clock.runFrame(); return __clock.rendered(); });
   const heading = await tab.run(readHeading);
-  if (!withPicture) return { heading };
+  return { heading, picture: withPicture ? await screenshot(tab) : undefined };
+}
+
+async function screenshot(tab) {
   await tab.run(() => __clock.painted());
   const { data } = await tab.send('Page.captureScreenshot', { format: 'png' });
-  return { heading, picture: data };
+  return data;
+}
+
+// A focus outline can have the correct computed style and still be painted
+// underneath the canvas. Check the edge facing the stage on both sides.
+async function checkControlFocus({ run, send }) {
+  await run(async () => {
+    await __clock.rendered();
+    await document.fonts.ready;
+    document.querySelector('.explore').focus();
+  });
+  for (const type of ['keyDown', 'keyUp']) {
+    await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : '' });
+  }
+  await run(async () => {
+    __clock.runFrame();
+    await __clock.rendered();
+  });
+  for (const group of ['views', 'letters']) {
+    const clip = await run(async group => {
+      if (group === 'letters') document.querySelector('.letters button').focus();
+      await __clock.painted();
+      const button = document.activeElement;
+      if (!button.matches('.' + group + ' button:focus-visible')) throw Error('Missing focus in ' + group);
+      const { left, top, bottom, width } = button.getBoundingClientRect();
+      const y = group === 'views' ? Math.ceil(bottom) : Math.floor(top) - 9;
+      return { x: Math.round(left + width / 2) - 8, y, width: 16, height: 9, scale: 1 };
+    }, group);
+    const strip = async () => (await send('Page.captureScreenshot', { format: 'png', clip })).data;
+    const focused = await strip();
+    await run(async () => { document.activeElement.blur(); await __clock.painted(); });
+    const { pixels } = await run(comparePictures, focused, await strip());
+    if (pixels < clip.width) throw Error('Focus outline clipped by stage in ' + group);
+  }
 }
 
 async function checkFonts(tab, selector) {
@@ -274,7 +375,8 @@ async function compareScene(chrome, urls, scene, withPictures, diffFolder) {
   const [oldTab, newTab] = await Promise.all(urls.map((url) => openTab(chrome, url, scene)));
   const inBoth = (action) => Promise.all([oldTab, newTab].map(action));
   await inBoth((tab) => settle(tab, 300));
-  await checkFonts(newTab, 'body, body *');
+  await inBoth((tab) => tab.run(() => __clock.rendered()));
+  await checkFonts(newTab, 'h1, h1 *, .hello, .elsewhere a');
 
   const differing = [];
   let firstDifference, glyphs;
@@ -286,6 +388,9 @@ async function compareScene(chrome, urls, scene, withPictures, diffFolder) {
 
     const difference = differenceInHeading(before, after) ?? await differenceInPicture(newTab, before, after, scene);
     if (!difference) continue;
+    if (!withPictures && diffFolder && differing.at(-1) !== frame - 1) {
+      [before.picture, after.picture] = await inBoth(screenshot);
+    }
     differing.push(frame);
     firstDifference ??= difference;
     if (diffFolder && before.picture !== after.picture) savePictures(join(diffFolder, `${scene.name} ${frame}`.replaceAll(' ', '-')), before, after);
@@ -337,6 +442,71 @@ async function comparePages(chrome, urls, { fast, diff }) {
   }
 }
 
+async function checkOutlines(chrome, folder) {
+  const { checkLetters } = await import('./letters.mjs');
+  const path = join(folder, 'outlines.html');
+  try {
+    const build = spawnSync(join(repo, 'tools/build.py'), ['--outlines'], { cwd: repo, stdio: ['ignore', 'pipe', 'inherit'] });
+    if (build.status !== 0) throw new Error('could not build outline test page');
+    writeFileSync(path, build.stdout);
+    await requireWebGL(chrome);
+    for (const scene of atRest) {
+      const tab = await openTab(chrome, pathToFileURL(path).href, { ...scene, moving: true });
+      await checkLetters(tab, scene.name.replace(' at rest', ''));
+      await tab.close();
+    }
+  } finally {
+    await chrome.stop();
+  }
+}
+
+async function checkPage(chrome, { profile, webgpu, swiftshader, page = join(repo, 'index.html') }) {
+  const url = pathToFileURL(resolve(page)).href;
+  try {
+    if (webgpu || swiftshader) {
+      const { checkGPU, allowDeviceLoss } = await import('./interactions.mjs');
+      const tab = await openTab(chrome, url, { ...inMotion[0], setup: `(${allowDeviceLoss})(${!!swiftshader})` });
+      const difference = await tab.run(checkGPU);
+      if (tab.problems.size) throw new Error([...tab.problems].join('\n'));
+      console.log('WebGPU brush, keyboard, idle and device loss passed. Mean colour difference ' + difference + '/255.');
+      return;
+    }
+    if (profile) {
+      const { instrument, profileOpening } = await import('./profile.mjs');
+      for (const scene of inMotion.filter(scene => scene.webgl)) {
+        const tab = await openTab(chrome, url, { ...scene, instrument });
+        console.log(scene.name, await profileOpening(tab));
+        if (tab.problems.size) throw new Error([...tab.problems].join('\n'));
+        await tab.close();
+      }
+      return;
+    }
+    const { checkInteraction, checkFlags, checkEngineInput } = await import('./interactions.mjs');
+    const { setup } = await import('./letters.mjs');
+    const { durations } = await import('../src/timeline.js');
+    const input = await openTab(chrome, url, { ...inMotion[0], view: { ...desktop, width: 390, height: 664 } });
+    await checkControlFocus(input);
+    await checkEngineInput(input);
+    if (input.problems.size) throw new Error([...input.problems].join('\n'));
+    await input.close();
+    console.log('Control focus, Engine mouse, touch and layout passed');
+    const landscape = { ...phone, width: 568, height: 320, deviceScaleFactor: 2 };
+    for (const scene of [inMotion[0], inMotion[1], atRest[3], { ...atRest[0], view: landscape, name: '568x320 reduced motion' }]) {
+      const tab = await openTab(chrome, url, scene);
+      await tab.run(checkInteraction, scene.moving, scene.webgl);
+      if (scene.moving && scene.webgl) {
+        await tab.run(setup, true);
+        await tab.run(checkFlags, durations);
+      }
+      if (tab.problems.size) throw new Error([...tab.problems].join('\n'));
+      console.log(scene.name + ' passed');
+      await tab.close();
+    }
+  } finally {
+    await chrome.stop();
+  }
+}
+
 // ---- the command ----
 function preparePages(ref, page, folder) {
   if (page && !existsSync(page)) throw new Error(`there is no page at ${page}`);
@@ -353,7 +523,7 @@ function preparePages(ref, page, folder) {
 async function main() {
   const given = { type: 'boolean' }, value = { type: 'string' };
   const { values: options, positionals: [ref = 'HEAD', ...extra] } = parseArgs({
-    allowPositionals: true, options: { help: given, fast: given, diff: value, page: value, chrome: value },
+    allowPositionals: true, options: { help: given, letters: given, inspect: value, device: value, profile: given, webgpu: given, swiftshader: given, interactions: given, fast: given, diff: value, page: value, chrome: value },
   });
   if (options.help) return void console.log(usage);
   if (extra.length) throw new Error(`one commit at a time, not also ${extra.join(' ')}`);
@@ -361,13 +531,35 @@ async function main() {
     throw new Error(`--diff needs a new or empty folder, and ${options.diff} has files`);
   }
 
+  if (options.device) {
+    const { observe, measure } = await import('./device.mjs');
+    const controls = readFileSync(join(repo, 'tools/device.html'), 'utf8');
+    const page = readFileSync(options.page ?? join(repo, 'index.html'), 'utf8');
+    const hook = `<script>(${observe})();${measure}</script>`;
+    writeFileSync(options.device, page.replace('<script>', () => hook + '<script>') + controls, { flag: 'wx' });
+    return;
+  }
+  if (options.inspect) {
+    const { setup } = await import('./letters.mjs');
+    const { durations } = await import('../src/timeline.js');
+    const controls = readFileSync(join(repo, 'tools/inspector.html'), 'utf8');
+    const page = readFileSync(options.page ?? join(repo, 'index.html'), 'utf8');
+    const clock = `<script>(${takeOverClock})(true,true);const durations=${JSON.stringify(durations)};${setup}</script>`;
+    writeFileSync(options.inspect, page.replace('<script>', () => clock + '<script>') + controls, { flag: 'wx' });
+    return;
+  }
   const chromePath = findChrome(options.chrome ?? process.env.CHROME);
   let chrome, interrupted;
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { interrupted = true; chrome?.stop(); });
   const folder = mkdtempSync(join(tmpdir(), 'frames-'));
   try {
-    const urls = preparePages(ref, options.page, folder);
-    chrome = startChrome(chromePath, folder);
+    const native = options.profile || options.webgpu;
+    if (native && options.swiftshader) throw new Error('Choose either hardware or software rendering');
+    const test = options.interactions || native || options.swiftshader;
+    const urls = options.letters || test ? null : preparePages(ref, options.page, folder);
+    chrome = startChrome(chromePath, folder, native, options.swiftshader);
+    if (test) return await checkPage(chrome, options);
+    if (options.letters) return await checkOutlines(chrome, folder);
     process.exitCode = await comparePages(chrome, urls, options) ? 0 : 1;
   } catch (error) {
     await new Promise(setImmediate);   // a signal that came while build.py --check ran is only seen now

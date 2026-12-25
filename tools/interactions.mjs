@@ -1,0 +1,489 @@
+// Runs in the document through the same controlled clock as the outline checks.
+export async function checkInteraction(moving, webgl) {
+  const $ = s => document.querySelector(s);
+  const check = (ok, message) => { if (!ok) throw new Error(message); };
+  const press = (node, key) => node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  let now = 0;
+  async function tick(ms = 1000) {
+    __clock.set(now += ms);
+    __clock.runTimers();
+    __clock.runFrame();
+    await __clock.rendered();
+  }
+  const pixels = () => {
+    const ctx = new OffscreenCanvas(100, 48).getContext('2d', { willReadFrequently: true });
+    ctx.drawImage($('canvas'), 0, 0, 100, 48);
+    return ctx.getImageData(0, 0, 100, 48).data;
+  };
+  const stable = () => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight;
+  await __clock.rendered();
+  await document.fonts.ready;
+  await __clock.painted();
+  const button = $('.switch'), mark = $('.explore'), canvas = $('canvas');
+  button.focus();
+  check(stable() && !button.hidden, 'Greeting outside viewport');
+  check(!$('.spoken').hasAttribute('aria-live'), 'Autoplay should be silent');
+  const area = $('.stage'), rect = area.getBoundingClientRect();
+  const mouse = (type, x) => area.dispatchEvent(new PointerEvent(type, {
+    isPrimary: true, pointerType: 'mouse', pointerId: 2, button: 0,
+    clientX: rect.left + rect.width * x, clientY: rect.top + rect.height * .55,
+  }));
+  if (!webgl || !moving) {
+    mouse('pointermove', .465);
+    await tick();
+    check(canvas.hidden, 'Static greeting reacted to hover');
+    button.click();
+    check(canvas.hidden && $('.spoken').textContent === 'Salü', 'Static greeting failed');
+    button.click();
+    if (!webgl) {
+      check(mark.hidden && $('.inspect').hidden, 'Unusable controls exposed without WebGL');
+      return;
+    }
+  } else {
+    press(button, 'ArrowRight');
+    await tick(16);
+    check($('.notice').textContent.includes('letter 1'), 'Missing selected-letter announcement');
+    await tick();
+    await tick();
+
+    area.setPointerCapture = () => {};
+    async function hover(x) {
+      mouse('pointermove', x);
+      await tick(16);
+      await tick(600);
+      await tick(1500);
+      const data = pixels();
+      check(!canvas.hidden && !__clock.scheduled(), 'Hover expired or kept drawing after settling');
+      for (const col of [10, 46, 64, 86]) {
+        let solid = 0;
+        for (let row = 0; row < 46; row++) if (data[4 * (row * 100 + col) + 3] > 200) solid++;
+        check(solid > 3, 'Hover missed a letter at column ' + col + ' with the mouse at ' + x);
+      }
+      return data;
+    }
+    const left = await hover(.12);
+    const right = await hover(.84);
+    check(right.some((v, i) => Math.abs(v - left[i]) > 75), 'Letters did not follow the mouse');
+    mouse('pointerleave', 1.1);
+    await tick(16);
+    await tick();
+    check(canvas.hidden && !__clock.scheduled(), 'Hover did not return to ink');
+
+    // Exercise all four transitions so the subsequent flag checks start
+    // at the first clock again.
+    for (let pair = 0; pair < 2; pair++) {
+      await hover(.465);
+      mouse('pointerdown', .465);
+      mouse('pointerup', .465);
+      await tick(16);
+      await tick(3000);
+      check(canvas.hidden && $('.spoken').textContent === 'Salü', 'Click during hover did not change words');
+      await hover(.12);
+      mouse('pointerdown', .12);
+      mouse('pointermove', .47);
+      await tick(16);
+      await tick(300);
+      check(!canvas.hidden && $('.spoken').textContent === 'Salü', 'Drag skipped the transition');
+      mouse('pointerup', .47);
+      await tick(16);
+      await tick(2000);
+      check(canvas.hidden && $('.spoken').textContent === 'Hola', 'Hover blocked scrubbing');
+    }
+
+    // Moving away, cancelling or tapping must never trigger the long press.
+    const send = (type, dx = 0) => area.dispatchEvent(new PointerEvent(type, {
+      isPrimary: true, pointerType: 'touch', pointerId: 1, button: 0,
+      clientX: rect.left + rect.width * .465 + dx, clientY: rect.top + rect.height * .55,
+    }));
+    for (const slide of [false, true]) {
+      send('pointerdown');
+      await tick(180);
+      if (slide) send('pointermove', 80);
+      else send('pointercancel');
+      await tick(800);
+      check($('.views').hidden, 'Accidental long press');
+      if (slide) send('pointerup', 80);
+      await tick();
+      await tick();
+    }
+    send('pointerdown');
+    await tick(180);
+    await tick(270);
+    await tick(460);
+    await tick();
+    check($('[data-view=andes]').getAttribute('aria-pressed') === 'true', 'Holding the sun did not open Ecuador');
+    send('pointerup');
+    press(button, 'Escape');
+    await tick(16);
+    await tick();
+    check(canvas.hidden && $('.spoken').textContent === 'Hola', 'Sun did not return home');
+  }
+  // Close the study before the first image comes back from the worker.
+  mark.click();
+  __clock.runFrame();
+  press(document.activeElement, 'Escape');
+  await __clock.rendered();
+  await tick();
+  check(canvas.hidden && !__clock.scheduled(), 'Late study frame replaced the greeting');
+  mark.click();
+  await tick();
+  check(!canvas.hidden && stable(), 'Letter inspector did not fit');
+  for (const key of document.querySelectorAll('.letters button')) {
+    key.click();
+    await tick();
+    check(key.getAttribute('aria-pressed') === 'true' && /[0-9] triangles/.test($('.caption').textContent), 'Missing mesh');
+  }
+  const split = $('.split');
+  const adjust = async (input, value) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+    await tick();
+  };
+  split.focus();
+  await tick(16);
+  await tick();
+  const zoom = () => $('.stage').style.getPropertyValue('--zoom');
+  check(zoom() === '1', 'Keyboard focus did not magnify the mesh');
+  split.blur();
+  await tick(16);
+  await tick();
+  check(zoom() === '0' && !__clock.scheduled(), 'Magnifier did not settle');
+  const box = area.getBoundingClientRect();
+  area.setPointerCapture = () => {};
+  const gesture = type => area.dispatchEvent(new PointerEvent(type, {
+    pointerType: 'touch', isPrimary: true, pointerId: 2, button: 0,
+    clientX: box.left + box.width / 2, clientY: box.top + box.height / 2,
+  }));
+  gesture('pointerdown');
+  await tick(16);
+  await tick();
+  check(zoom() === '1', 'Touch did not magnify the mesh');
+  gesture('pointercancel');
+  await tick(16);
+  await tick();
+  check(zoom() === '0' && !__clock.scheduled(), 'Cancelled touch left the magnifier open');
+  await adjust(split, 0);
+  const painted = pixels();
+  await adjust(split, 100);
+  check(pixels().some((v, i) => Math.abs(painted[i] - v) > 75), 'The mesh never appeared');
+  async function openEngine() {
+    $('[data-view=engine]').click();
+    // The controlled clock still holds the previous image until the next tick.
+    const stats = $('.metrics');
+    const height = stats.offsetHeight;
+    check(height && getComputedStyle(stats).visibility === 'hidden', 'Stats over the previous view');
+    await tick(16);
+    check(getComputedStyle(stats).visibility === 'visible' && stats.offsetHeight === height,
+      'First Engine frame missing stats or shifting layout');
+  }
+  await openEngine();
+  await tick();
+  await tick();
+  const readings = document.querySelectorAll('.metrics dd');
+  const modes = document.querySelectorAll('.passes button');
+  check(stable() && !$('.instrument').hidden, 'Engine outside viewport');
+  check(/^(WebGPU|WebGL 2)$/.test(readings[2].textContent) && / ms$/.test(readings[3].textContent), 'No worker round trip');
+  const count = i => Number(readings[i].textContent.replaceAll(',', ''));
+  check(count(0) > 0 && count(1) === count(0) + 8192, 'Wrong wool counts');
+  async function keyboardStroke(button, initial, name) {
+    press(button, 'ArrowRight');
+    await tick(16);
+    await tick(300);
+    const ring = getComputedStyle(area, '::after');
+    const x = parseFloat(ring.left) / area.offsetWidth;
+    check(ring.content !== 'none' && ring.pointerEvents === 'none' && Math.abs(x - .4) < .01,
+      'Brush indicator missed the stroke on ' + name);
+    check(pixels().some((v, i) => Math.abs(v - initial[i]) > 10), 'No keyboard response on ' + name);
+    await tick(600);
+    await tick();
+    await tick();
+    check(getComputedStyle(area, '::after').content === 'none', 'Brush indicator left on ' + name);
+    check(!__clock.scheduled() && pixels().every((v, i) => v === initial[i]), name + ' did not return to rest');
+  }
+  const wool = pixels();
+  await keyboardStroke(modes[0], wool, 'Wool');
+  modes[1].click();
+  await tick();
+  const normals = pixels();
+  check(normals.some((v, i) => Math.abs(v - wool[i]) > 75), 'Normals did not change the shading');
+  modes[2].click();
+  await tick();
+  check(count(0) === 12448 && count(1) === 8192 && readings[2].textContent === 'Wasm SIMD', 'Wrong wireframe');
+  check($('.notice').textContent === modes[2].getAttribute('aria-description'), 'Missing keyboard hint for Mesh');
+  const mesh = pixels();
+  check(mesh.some((v, i) => Math.abs(v - normals[i]) > 75), 'No wireframe');
+  await keyboardStroke(modes[2], mesh, 'Mesh');
+  $('[data-view=andes]').click();
+  await tick(16);
+  await tick();
+  const day = $('.daylight input');
+  press($('[data-view=andes]'), 'ArrowRight');
+  check(day.value === '55' && $('.notice').textContent === day.getAttribute('aria-valuetext'), 'Missing sunlight feedback');
+  await adjust(day, 0);
+  const dawn = pixels();
+  await adjust(day, 100);
+  const dusk = pixels();
+  check(dawn[3] === 0 && dusk[3] === 0 && dusk[4 * 2450 + 3] > 240, 'Landscape silhouette lost');
+  check(dusk.some((v, i) => Math.abs(dawn[i] - v) > 50), 'Sun did not move');
+  check(stable(), 'Landscape outside viewport');
+  await openEngine();
+  check(count(0) > 0 && count(1) === count(0) + 8192, 'Stale Mesh stats on return from Ecuador');
+  $('[data-view=watch]').click();
+  await tick(16);
+  await tick();
+  press($('[data-view=watch]'), 'ArrowRight');
+  await tick(16);
+  await tick();
+  check($('[data-watch="2"]').getAttribute('aria-pressed') === 'true', 'Cannot open movement');
+  press($('[data-view=watch]'), 'ArrowUp');
+  check($('.notice').textContent === 'Forward one tooth', 'Missing winding feedback');
+  check(stable(), 'Watch outside viewport');
+  press(document.activeElement, 'Escape');
+  await tick(16);
+  await tick();
+  check(canvas.hidden && document.activeElement === mark, 'Escape did not restore focus and ink');
+  check($('.spoken').textContent === 'Hola' && $('.controls').hidden, 'Wrong greeting on return');
+  check(!__clock.scheduled(), 'Still rendering at rest');
+}
+
+// Inspect the actual coloured cloth, which the monochrome outline test cannot see.
+export async function checkFlags(durations) {
+  const canvas = document.querySelector('canvas');
+  const ctx = new OffscreenCanvas(960, 456).getContext('2d', { willReadFrequently: true });
+  async function read(take, ms, x, y, width, height) {
+    await window.scrub(ms / durations[take]);
+    ctx.clearRect(0, 0, 960, 456);
+    ctx.drawImage(canvas, 0, 0, 960, 456);
+    return ctx.getImageData(x, y, width, height).data;
+  }
+  const matches = (a, b) => !a.some((v, i) => Math.abs(v - b[i]) > 2);
+  await window.scrub(0);
+  // At this scale the Swiss square is 72 px across. The white cross fills
+  // (2 × 20 × 6 − 6²) / 32² of the fabric. Allow for folds and antialiasing.
+  async function swiss(ms) {
+    const flag = await read(0, ms, 661, 35, 72, 92);
+    let white = 0, red = 0;
+    for (let i = 0; i < flag.length; i += 4) {
+      if (flag[i + 3] < 200) continue;
+      if (flag[i + 1] > 120 && flag[i + 2] > 120) white++;
+      if (flag[i] > 120 && flag[i + 1] < 65 && flag[i + 2] < 65) red++;
+    }
+    if (Math.abs(white - 1033) > 65 || red < 3600) throw new Error('Incorrect Swiss flag at ' + ms + ' ms');
+    return flag;
+  }
+  const flag = await swiss(1840);
+  const hold = [flag, await swiss(1880), await swiss(2080), await swiss(2125)];
+  // Probe the top edge just inside each end. A moving highlight alone
+  // must not pass for motion, or let the seam wander away from the pole.
+  function travel(x) {
+    const rows = hold.map(data => {
+      for (let y = 0; y < 92; y++) if (data[4 * (72 * y + x) + 3] > 180) return y;
+      throw Error('Missing cloth at column ' + x);
+    });
+    return Math.max(...rows) - Math.min(...rows);
+  }
+  if (travel(2) > 1 || travel(66) < 2) throw Error('Swiss flag must stay pinned and flutter at the free edge');
+  await window.scrub(2220 / durations[0]);
+  if (!matches(flag, await swiss(1840))) throw new Error('The Swiss cross drifts when rewinding');
+  for (let take = 0; take < 3; take++) {
+    await window.scrub(1);
+    await window.scrub(0);
+  }
+  async function ecuador() {
+    // The condor is dark against yellow and the green landscape sits over blue.
+    // Look inside the central third, clear of both the pole and the letters.
+    const data = await read(3, 870, 707, 55, 35, 60);
+    let condor = 0, valley = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      if (data[i + 3] < 200) continue;
+      if (i < 4 * 35 * 27 && Math.max(r, g, b) < 130) condor++;
+      if (g > r + 20 && g > b + 10) valley++;
+    }
+    if (condor < 3 || valley < 3) throw new Error('Missing Ecuadorian arms on the flag');
+    return data;
+  }
+  const forward = await ecuador();
+  await window.scrub(1100 / durations[3]);
+  if (!matches(forward, await ecuador())) throw new Error('The arms drift when rewinding');
+}
+
+// Only the WebGPU tests get a way to destroy the worker's actual GPU device.
+// Keep control messages separate from the controlled clock's image requests.
+export function allowDeviceLoss(software) {
+  function capture(software) {
+    if (!self.GPUAdapter) return;
+    // Only this test worker may use the software adapter. The actual page
+    // must still reject it. Run the packed pipelines all the way to a draw.
+    if (software) {
+      Object.defineProperty(GPUAdapterInfo.prototype, 'isFallbackAdapter', {
+        get() { return this.architecture !== 'swiftshader'; },
+      });
+    }
+    let device;
+    const request = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = async function (...args) {
+      device = await request.apply(this, args);
+      return device;
+    };
+    self.addEventListener('message', e => {
+      if (e.data !== 'lose-device') return;
+      e.stopImmediatePropagation();
+      device.destroy();
+    });
+  }
+  const url = URL.createObjectURL.bind(URL);
+  URL.createObjectURL = blob => blob.type === 'text/javascript' ?
+    url(new Blob(['(' + capture + ')(' + software + ');', blob], { type: blob.type })) : url(blob);
+  const send = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function (...args) {
+    window.loseDevice = () => Object.getPrototypeOf(Worker.prototype).postMessage.call(this, 'lose-device');
+    send.apply(this, args);
+  };
+}
+
+// A working WebGL fallback would mask a broken compute shader in the regular suite.
+export async function checkGPU() {
+  const $ = s => document.querySelector(s);
+  let now = 0;
+  async function frame(ms = 16) {
+    __clock.set(now += ms);
+    __clock.runTimers();
+    __clock.runFrame();
+    await __clock.rendered();
+  }
+  const canvas = $('canvas');
+  const ctx = new OffscreenCanvas(192, 96).getContext('2d', { willReadFrequently: true });
+  function snapshot() {
+    ctx.clearRect(0, 0, 192, 96);
+    ctx.drawImage(canvas, 0, 0, 192, 96);
+    return ctx.getImageData(0, 0, 192, 96).data;
+  }
+  await __clock.rendered();
+  await document.fonts.ready;
+  await __clock.painted();
+  $('.explore').click();
+  $('[data-view=engine]').click();
+  const renderer = () => $('.metrics div:nth-child(3) dd').textContent;
+  for (let i = 0; i < 300 && renderer() !== 'WebGPU'; i++) {
+    await __clock.wait(20);
+    await frame();
+  }
+  if (renderer() !== 'WebGPU') throw Error('Expected WebGPU, got ' + renderer());
+  await frame();
+  const before = snapshot();
+  if (!before.some(v => v)) throw Error('Empty WebGPU image');
+  const area = $('.stage'), box = area.getBoundingClientRect();
+  const clientX = box.left + .37 * box.width, clientY = box.top + .5 * box.height;
+  document.elementFromPoint(clientX, clientY).dispatchEvent(new PointerEvent('pointermove', {
+    pointerType: 'mouse', isPrimary: true, clientX, clientY, bubbles: true,
+  }));
+  for (let i = 0; i < 16; i++) await frame();
+  if (!snapshot().some((v, i) => Math.abs(v - before[i]) > 60)) throw Error('No brush response');
+  area.dispatchEvent(new PointerEvent('pointerleave'));
+  async function checkRest() {
+    for (let i = 0; i < 100 && __clock.scheduled(); i++) await frame();
+    if (__clock.scheduled() || renderer() !== 'WebGPU' || snapshot().some((v, i) => v !== before[i])) {
+      throw Error('WebGPU wool did not return to rest');
+    }
+  }
+  await checkRest();
+  $('.passes button').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  await frame();
+  await frame(300);
+  if (!snapshot().some((v, i) => Math.abs(v - before[i]) > 10)) throw Error('No keyboard brush response');
+  await frame(600);
+  await checkRest();
+  window.loseDevice();
+  for (let i = 0; i < 200 && renderer() !== 'WebGL 2'; i++) {
+    await __clock.wait(10);
+    await frame();
+  }
+  await frame();
+  const fallback = snapshot();
+  if (renderer() !== 'WebGL 2' || !fallback.some(v => v)) throw Error('No fallback after device loss');
+  // Both renderers use identical geometry and dye. A few edge pixels can
+  // differ by rasterizer. A visible jump across the whole surface cannot.
+  let error = 0, count = 0;
+  for (let i = 0; i < before.length; i += 4) {
+    if (before[i+3] < 250 || fallback[i+3] < 250) continue;
+    for (let c = i; c < i+3; c++) error += Math.abs(before[c] - fallback[c]);
+    count += 3;
+  }
+  if (!count || error / count > 3) throw Error('Wool colour jump of ' + error / count + ' levels');
+  return (error / count).toFixed(2);
+}
+
+// Send input through Chrome. Dispatching events on the stage directly skips
+// hit testing and the browser's decision to take over a drag for scrolling.
+export async function checkEngineInput({ run, send }) {
+  await run(async () => {
+    document.querySelector('[data-view=engine]').click();
+    __clock.runFrame();
+    await __clock.rendered();
+    window.stroke = [];
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+      document.querySelector('.stage').addEventListener(type, e => {
+        if (e.isTrusted) stroke.push(type);
+      });
+    }
+  });
+  const sizes = [[1440, 900], [1024, 600], [768, 1024], [620, 520], [600, 511], [500, 900],
+    [480, 568], [390, 844], [320, 568]];
+  for (const [width, height] of sizes) {
+    const mobile = width < 500;
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+    await send('Emulation.setTouchEmulationEnabled', { enabled: mobile, maxTouchPoints: 2 });
+    const { x, y } = await run(async () => {
+      await __clock.painted();
+      const stats = document.querySelector('.metrics');
+      const modes = document.querySelectorAll('.passes button');
+      const wool = stats.getBoundingClientRect();
+      for (const mode of [2, 0]) {
+        modes[mode].click();
+        __clock.runFrame();
+        await __clock.rendered();
+        const box = stats.getBoundingClientRect();
+        const value = stats.querySelector('div:nth-child(3) dd');
+        if (mode === 2 && value.textContent !== 'Wasm SIMD') throw Error('Mesh failed to render');
+        if (box.top !== wool.top || box.height !== wool.height || value.scrollWidth > value.clientWidth) {
+          throw Error('Engine stats moved or overflowed at ' + innerWidth + 'x' + innerHeight);
+        }
+      }
+      const stage = document.querySelector('.stage');
+      const { left, top, width, height } = stage.getBoundingClientRect();
+      const page = document.scrollingElement;
+      if (page.scrollHeight > innerHeight || page.scrollWidth > innerWidth) {
+        throw Error('Engine overflow at ' + innerWidth + 'x' + innerHeight);
+      }
+      const timing = document.querySelector('.metrics [title]');
+      const label = timing.getBoundingClientRect();
+      if (!timing.contains(document.elementFromPoint(label.left + 5, label.top + 5))) {
+        throw Error('Timing tooltip blocked at ' + innerWidth);
+      }
+      for (const u of [.37, .5, .63]) for (const v of [.3, .5, .7]) {
+        if (!stage.contains(document.elementFromPoint(left + width * u, top + height * v))) {
+          throw Error('Obstructed brush at ' + innerWidth + 'x' + innerHeight);
+        }
+      }
+      stroke.length = 0;
+      return { x: left + width * .37, y: top + height * .4 };
+    });
+    if (!mobile) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      if (!await run(() => stroke.includes('pointermove'))) throw Error('Mouse missed the wool at ' + width);
+      continue;
+    }
+    for (const vertical of [true, false]) {
+      await run(() => { stroke.length = 0; });
+      const touch = (type, ...touchPoints) => send('Input.dispatchTouchEvent', { type, touchPoints });
+      await touch('touchStart', { x, y });
+      for (let d = 5; d <= 60; d += 5) await touch('touchMove', vertical ? { x, y: y + d } : { x: x + d, y });
+      await touch('touchEnd');
+      const events = await run(() => stroke);
+      if (events[0] !== 'pointerdown' || !events.includes('pointermove') || events.at(-1) !== 'pointerup' || events.includes('pointercancel')) {
+        throw Error('Incomplete ' + (vertical ? 'vertical' : 'horizontal') + ' stroke at ' + width + ': ' + events);
+      }
+    }
+  }
+}
