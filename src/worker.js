@@ -17,6 +17,15 @@ export function work() {
       : mesh;
   }
 
+  // The first upload keeps no copy. Rebuild the fibres one batch at a time,
+  // so WebGL can keep drawing until WebGPU takes over.
+  async function thread() {
+    const job = models.fibres.start(width);
+    let mesh;
+    while (!(mesh = advanceMesh(job, 0))) await new Promise(next => setTimeout(next));
+    return mesh;
+  }
+
   const jobs = {};
   let wool;
   const stage = canvas && renderer(canvas, (name, deadline) => {
@@ -30,7 +39,14 @@ export function work() {
   });
 
   if (stage) {
-    let gpu;
+    let gpu, resting;
+    // Engine and the later changes need these. Wait until the greeting has been
+    // still for longer than the pause between the two automatic changes.
+    const later = Number(self.name) < 0 ? [] : ['fibres', 'disc'];
+    function rest() {
+      if (stage.prepare(later[0], performance.now() + 4)) later.shift();
+      if (later.length) resting = setTimeout(rest);
+    }
     function fallback() {
       if (gpu === null) return;
       gpu?.close();
@@ -53,7 +69,7 @@ export function work() {
           wool = {};
           stage.prepare('o');
           stage.prepare('fibres');
-          woolDevice(() => [wool.o ?? models.o(width), wool.fibres ?? models.fibres(width)], fallback).then(device => {
+          woolDevice(async () => [wool.o ?? models.o(width), wool.fibres ?? await thread()], fallback).then(device => {
             if (gpu === null) device?.close();
             else if (device) {
               gpu = device;
@@ -70,6 +86,8 @@ export function work() {
         image = canvas.transferToImageBitmap();
       }
       postMessage({ image, pose }, [image]);
+      clearTimeout(resting);
+      if (later.length) resting = setTimeout(rest, 600);
     };
     postMessage('ready');
 
