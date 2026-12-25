@@ -32,7 +32,7 @@ export async function woolDevice(geometry, lost) {
       buffer.unmap();
       return buffer;
     }
-    const [ring, yarn] = geometry();
+    const [ring, yarn] = await geometry();
     const points = upload(ring.points, usage.VERTEX);
     const faces = upload(ring.faces, usage.INDEX);
     const count = yarn.points.length / 18, indices = ring.faces.length;
@@ -53,6 +53,11 @@ export async function woolDevice(geometry, lost) {
         const done = () => { busy = false; };
         device.queue.onSubmittedWorkDone().then(done, done);
         return () => busy;
+      },
+      trim() {
+        depth?.destroy();
+        depth = null;
+        canvas.width = canvas.height = 1;
       },
       draw({ width, pointer, mode, seconds }) {
         if (width !== canvas.width || !depth) {

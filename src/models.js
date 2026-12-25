@@ -399,6 +399,10 @@ function staged(start) {
   return build;
 }
 
+// Draw only the outside of these. The others are open, fold as they move,
+// or show a stray pixel at a sharp edge for little gain.
+export const closed = /^([HSoaul]|dot|dial|case|plate|bezel|gimbal|cradle|sky|peak|valley|river)$/;
+
 const plane = (x, y) => [x, y, 0, 0, 0, 1];
 
 export const models = {
@@ -431,7 +435,12 @@ export const models = {
     const roots = yield* inflate(a, 48);
     return yield* fibres(width, roots);
   }),
-  l: width => surface(width <= 1200 ? 32 : 56, 224, spindle),
+  l: width => {
+    const mesh = surface(width <= 1200 ? 32 : 56, 224, spindle);
+    // The spindle turns the other way. Make its triangles face outwards too.
+    mesh.faces.reverse();
+    return mesh;
+  },
   a: staged(width => inflate(a, resolution(width))),
   S: staged(width => inflate(makeS(), resolution(width))),
   u: staged(width => inflate(u, resolution(width))),
