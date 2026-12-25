@@ -1,0 +1,64 @@
+# Starter compresses HTML automatically. Each representation already has its own ETag.
+<FilesMatch "^index\.html(\.br|\.gz)?$">
+    SetEnv no-gzip 1
+    SetEnv no-brotli 1
+    Header set Cache-Control "public, max-age=300, must-revalidate"
+    Header merge Vary Accept-Encoding
+</FilesMatch>
+<Files "index.html.br">
+    ForceType text/html
+    # Starter also maps .br to Breton.
+    RemoveLanguage .br
+    AddEncoding br .br
+</Files>
+<Files "index.html.gz">
+    ForceType text/html
+    AddEncoding gzip .gz
+</Files>
+
+RewriteEngine On
+RewriteRule !^(?:index\.html)?$ - [L]
+RewriteCond %{REQUEST_FILENAME} ^(.*/)
+RewriteRule ^ - [E=page:%1index.html]
+
+# Most browsers accept Brotli without weights. Skip the preference parser and gzip lookup.
+RewriteCond %{HTTP:Accept-Encoding} !;
+RewriteCond %{HTTP:Accept-Encoding} (?:^|,)\s*br\s*(?:,|$) [NC]
+RewriteCond %{ENV:page}.br -s
+RewriteRule ^ index.html.br [END]
+
+# Compare weights as strings. Strip trailing fractional zeros so 0.80 ties 0.8.
+# Plain HTML is the fallback below the smallest positive HTTP weight (0.001).
+RewriteRule ^ - [E=plain:0.0001]
+RewriteCond %{HTTP:Accept-Encoding} (?:^|,)\s*\*\s*(?:,|$) [NC]
+RewriteRule ^ - [E=br:1.,E=gz:1.]
+RewriteCond %{HTTP:Accept-Encoding} (?:^|,)\s*\*\s*;\s*q=([01])(?:\.([0-9]{0,2}[1-9])?0*)?\s*(?:,|$) [NC]
+RewriteRule ^ - [E=br:%1.%2,E=gz:%1.%2]
+RewriteCond %{ENV:br} =0.
+RewriteRule ^ - [E=plain:0.]
+
+# Explicit preferences override the wildcard, including a refusal (q=0).
+RewriteCond %{HTTP:Accept-Encoding} (?:^|,)\s*identity\s*(?:,|$) [NC]
+RewriteRule ^ - [E=plain:1.]
+RewriteCond %{HTTP:Accept-Encoding} (?:^|,)\s*identity\s*;\s*q=([01])(?:\.([0-9]{0,2}[1-9])?0*)?\s*(?:,|$) [NC]
+RewriteRule ^ - [E=plain:%1.%2]
+RewriteCond %{HTTP:Accept-Encoding} (?:^|,)\s*br\s*(?:,|$) [NC]
+RewriteRule ^ - [E=br:1.]
+RewriteCond %{HTTP:Accept-Encoding} (?:^|,)\s*br\s*;\s*q=([01])(?:\.([0-9]{0,2}[1-9])?0*)?\s*(?:,|$) [NC]
+RewriteRule ^ - [E=br:%1.%2]
+RewriteCond %{HTTP:Accept-Encoding} (?:^|,)\s*gzip\s*(?:,|$) [NC]
+RewriteRule ^ - [E=gz:1.]
+RewriteCond %{HTTP:Accept-Encoding} (?:^|,)\s*gzip\s*;\s*q=([01])(?:\.([0-9]{0,2}[1-9])?0*)?\s*(?:,|$) [NC]
+RewriteRule ^ - [E=gz:%1.%2]
+
+# During an upload the preferred file may not exist yet.
+RewriteCond %{ENV:page}.br !-s
+RewriteRule ^ - [E=!br]
+RewriteCond %{ENV:page}.gz !-s
+RewriteRule ^ - [E=!gz]
+RewriteCond expr "reqenv('br') > '0.' && reqenv('br') >= reqenv('gz') && reqenv('br') >= reqenv('plain')"
+RewriteRule ^ index.html.br [END]
+RewriteCond expr "reqenv('gz') > '0.' && reqenv('gz') >= reqenv('plain')"
+RewriteRule ^ index.html.gz [END]
+RewriteCond %{ENV:plain} =0.
+RewriteRule ^ - [R=406,L]

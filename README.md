@@ -163,18 +163,30 @@ earlier cuts. Check any new cut on an iPhone before uploading.
 
 ## Deploy
 
-`./tools/build.py --release "$(mktemp -d)/homepage"` writes a new directory with
-the page, licence and two verified responses. Both must decompress to the
-exact page. Serve the compressed variants only where the host negotiates
-`Accept-Encoding`, sets `Content-Encoding` and sends `Vary: Accept-Encoding`.
-
-Upload `index.html` and `OFL.txt` to the Infomaniak Starter web root by hand.
-The latter covers Archivo, Literata and B612 Mono from Fontsource 5.3.1.
+Download `homepage.zip` from a successful GitHub Actions run, or build and
+test it locally with Apache 2.4 (`apache2-bin` on Ubuntu, `httpd` on Fedora).
 
 ```sh
-./tools/build.py --check && git status --short
-curl -fsS https://josemanosalvas.ch/ | cmp - index.html
+out=$(mktemp -d)
+./tools/build.py --release "$out/homepage"
+./tools/delivery.py "$out/homepage.zip"
+```
+
+The build checks that Brotli and gzip decompress to the exact page. The HTTP
+test serves the ZIP contents on loopback. Each format has its own ETag.
+Browsers may reuse the page for five minutes before checking for changes.
+
+Extract the ZIP. In Infomaniak Web FTP, show hidden files. Upload `index.html`,
+`index.html.br`, `index.html.gz` and `OFL.txt` to the web root together, then
+apply `.htaccess` last. Preserve any existing host rules. The licence covers
+Archivo, Literata and B612 Mono from Fontsource 5.3.1.
+
+Check the live site against the same ZIP. To roll back delivery, restore the
+previous `.htaccess` or remove the new one if there was none.
+
+```sh
+./tools/delivery.py "$out/homepage.zip" --live
 dig +short AAAA josemanosalvas.ch
 ```
 
-The last two commands should print nothing. Starter has no IPv6.
+The DNS query should print nothing. Starter has no IPv6.

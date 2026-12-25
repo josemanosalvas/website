@@ -19,6 +19,7 @@ import tempfile
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import NamedTuple
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from pack import PRIVATE, pack
 import brotli
@@ -358,23 +359,35 @@ def compress(built):
 
 
 def release(folder, built, br):
-    """Produce equivalent HTTP responses. No script or decoder ships to the visitor."""
+    """Keep the loose files for inspection and the hidden Apache rules in the ZIP."""
     import zopfli.gzip
 
     gz = zopfli.gzip.compress(built, numiterations=80)
     if brotli.decompress(br) != built or gzip.decompress(gz) != built:
         stop("compressed response did not round-trip")
+    files = {
+        "index.html": built,
+        "OFL.txt": (ROOT / "OFL.txt").read_bytes(),
+        "index.html.br": br,
+        "index.html.gz": gz,
+        ".htaccess": (ROOT / "tools/infomaniak.htaccess").read_bytes(),
+    }
+    archive = folder.with_name(folder.name + ".zip")
+    if archive.exists():
+        stop(f"{archive} already exists")
     folder.mkdir(parents=True)
-    for suffix, data in [("", built), (".br", br), (".gz", gz)]:
-        (folder / ("index.html" + suffix)).write_bytes(data)
-    shutil.copyfile(ROOT / "OFL.txt", folder / "OFL.txt")
-    print(f"Verified Brotli {len(br):,} B and gzip {len(gz):,} B in {folder}")
+    with ZipFile(archive, "x") as package:
+        for name, data in files.items():
+            (folder / name).write_bytes(data)
+            method = ZIP_STORED if name.endswith((".br", ".gz")) else ZIP_DEFLATED
+            package.write(folder / name, name, compress_type=method, compresslevel=9)
+    print(f"Verified Brotli {len(br):,} B and gzip {len(gz):,} B in {folder} and {archive}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--release", type=Path, metavar="DIR", help="write and verify compressed variants in a new directory")
+    mode.add_argument("--release", type=Path, metavar="DIR", help="build the Starter upload in a new DIR and DIR.zip")
     mode.add_argument("--outlines", action="store_true", help="write the silhouette test page to stdout")
     mode.add_argument("--check", action="store_true",
                         help="write nothing; fail if index.html is not what the source builds, "
