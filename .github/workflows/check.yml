@@ -16,7 +16,20 @@ jobs:
       - run: rustup toolchain install 1.88.0 --profile minimal --target wasm32-unknown-unknown
       - run: ./tools/wasm/build.sh && git diff --exit-code -- src/edges.wasm
       - run: ./tools/build.py --release "$RUNNER_TEMP/homepage"
+      - name: Test the upload on Apache
+        run: |
+          if ! command -v apache2 >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends apache2-bin
+          fi
+          ./tools/delivery.py "$RUNNER_TEMP/homepage.zip"
+      - run: ./tools/frames.mjs --cold "$RUNNER_TEMP/homepage"
       - run: node --test tools/*.test.mjs
       - run: ./tools/frames.mjs --interactions
       - run: ./tools/frames.mjs --swiftshader
       - run: ./tools/frames.mjs --letters
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          path: ${{ runner.temp }}/homepage.zip
+          archive: false
+          if-no-files-found: error
