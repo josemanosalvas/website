@@ -63,3 +63,54 @@ test('the inspection plane cuts both halves at the same coordinate and orientati
     assert.equal(frame.triangles, 123 * (frame.glyph === 'ü' ? 3 : 1));
   }
 });
+
+// Replies are quick throughout, as they are when only the GPU is slow. A take starts with null.
+function visit() {
+  const q = quality(), pixels = () => q.pixels(960, 2);
+  return { pixels, take(...intervals) {
+    for (const dt of [null, ...intervals]) q.sample(1, dt);
+    q.settle();
+    return pixels();
+  } };
+}
+const run = (length, dt) => Array(length).fill(dt);
+
+test('late frames lower detail even when the worker replies quickly', () => {
+  const { take, pixels } = visit(), initial = pixels();
+  // Seven frames in a whole take still have to count.
+  assert.ok(take(17, 117, 450, 17, 83, 133) < initial);
+  assert.ok(visit().take(50, 17, 233, 383, 17, 183, 90) < initial);
+  const steady = visit();
+  assert.ok(steady.take(17, ...run(40, 33.3)) < initial);
+});
+
+test('a healthy screen never loses detail', () => {
+  for (const hz of [30, 48, 60, 90, 120, 144]) {
+    const { take, pixels } = visit(), initial = pixels(), frame = 1000 / hz;
+    const jitter = Array.from({ length: hz }, (_, i) => frame + [0, 2.5, -2.5, 1, -1][i % 5]);
+    for (const intervals of [
+      jitter,
+      [...run(9, frame), 180, 7, 7, 7, 7, 7, ...jitter],
+      [frame, frame, 60000, ...run(9, frame)],
+      [frame, 60, frame, 60, ...run(9, frame), 60],
+      run(3, frame),
+    ]) for (let i = 0; i < 20; i++) assert.equal(take(...intervals), initial, hz + ' Hz');
+  }
+});
+
+test('detail returns after a slow spell, and failed attempts grow rare', () => {
+  const smooth = run(60, 16.7), late = [17, ...run(20, 70)];
+  const spell = visit(), initial = spell.pixels();
+  for (let i = 0; i < 3; i++) spell.take(...late);
+  assert.equal(spell.pixels(), 960);
+  for (let i = 0; i < 8; i++) spell.take(...smooth);
+  assert.equal(spell.pixels(), initial);
+
+  // This GPU copes with one step down, but never with full detail.
+  const limited = visit(), attempts = [];
+  for (let i = 0; i < 100; i++) if (limited.pixels() === initial) {
+    attempts.push(i);
+    limited.take(...late);
+  } else limited.take(...smooth);
+  assert.ok(attempts.length <= 7, 'tried full detail in takes ' + attempts);
+});

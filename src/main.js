@@ -137,6 +137,8 @@ export function start(source) {
     frame = null;
     if (!ready || document.hidden) return;
     const dt = Math.max(0, now - (last ?? now - 16));
+    // The first frame of a gesture has no interval to judge.
+    frameTime = last && dt;
     last = now;
     const lag = reduced ? 0 : Math.exp(-dt / (state.play ? 36 : 76));
     let following = false;
@@ -175,11 +177,10 @@ export function start(source) {
     dirty ||= following;
     if (!dirty) last = null;
     sent = performance.now();
-    frameTime = dt;
     if (local) {
       local.fit(pixels);
       display(scene(local, state));
-      if (!state.engine) budget.sample(performance.now() - sent, dt);
+      if (!state.engine) budget.sample(performance.now() - sent, frameTime);
       if (dirty) schedule();
     } else {
       // postMessage takes its own snapshot. Keep only what we need
