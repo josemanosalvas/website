@@ -39,6 +39,8 @@ export function work() {
     }
     canvas.addEventListener('webglcontextlost', () => postMessage(null));
     onmessage = ({ data }) => {
+      // The pipelines and buffers stay warm for the next visit to Engine.
+      if (data === 'leave') return gpu?.trim();
       let image, pose;
       if (data.engine && data.mode !== 2) {
         if (gpu) {
