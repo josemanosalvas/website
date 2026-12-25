@@ -41,7 +41,7 @@ BROTLI_LIMIT = 64 * 1024
 class Face(NamedTuple):
     family: str
     source: str  # a file in src/fonts/
-    axes: dict | None  # the variable axes pinned to one value
+    axes: dict | None  # the variable axes pinned to one value or cut to a range
     weight: str  # CSS font-weight
     style: str  # CSS font-style
     draws: tuple  # where its characters come from: keys of drawn()
@@ -52,9 +52,10 @@ class Face(NamedTuple):
 # Safari on iOS refused earlier cuts of these fonts, and nothing in the repo can test it, so
 # the build stops when a cut's bytes change.
 FACES = [
-    Face("Archivo", "archivo-var.woff2", None, "100 900", "normal",
+    # The name is the lightest text in Archivo, at 600. No iPhone has loaded this cut yet.
+    Face("Archivo", "archivo-var.woff2", {"wght": (600, 900)}, "600 900", "normal",
          ("h1", ".name", "word", "glyph"), " +,.HIJSalmoséñü’",
-         "159a53cd8fa28d247472352140fc620bb7a6e98e27341d9322cfc1b3ff8b8fe5"),
+         "70a58ffe56cc47c15b02fe039d993b45c9179cfae1ecc145e645113098d3c144"),
     Face("Literata", "literata-italic-var.woff2", {"wght": 400}, "400", "italic",
          (".hello",), ".@acehjlmnosv",
          "b2f0af9573e2b2c517f16cd38f0f2add92558e59be6be0d91e60b1c070671712"),
