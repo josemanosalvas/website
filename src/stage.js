@@ -1,4 +1,5 @@
 import { pitch } from './watch.js';
+import { closed } from './models.js';
 import finishes from './materials.json' with { type: 'json' };
 import { arms, palette } from './ecuador.palette';
 import shape from './shaders/shape.glsl';
@@ -55,10 +56,12 @@ function flagPrint(gl, program) {
   gl.generateMipmap(gl.TEXTURE_2D);
 }
 
-export function renderer(canvas, build) {
+export function renderer(canvas, build, opening) {
   const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'low-power' });
   if (!gl) return null;
   const program = gl.createProgram();
+  const parallel = opening?.length && gl.getExtension('KHR_parallel_shader_compile');
+  const meshes = new Map(), edges = wireframe(() => decode(kernel));
   for (const [type, source] of [[gl.VERTEX_SHADER, shape], [gl.FRAGMENT_SHADER, finish]]) {
     const shader = gl.createShader(type);
     gl.shaderSource(shader, source);
@@ -70,6 +73,10 @@ export function renderer(canvas, build) {
   // Give the driver the shader work before rasterizing the dial lettering.
   gl.flush();
   dialPrint(gl);
+  // Fill the link wait with bounded batches. Never spin waiting for the driver.
+  while (parallel && opening.length && !gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) {
+    if (prepare(opening[0], performance.now() + 2)) opening.shift();
+  }
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     console.warn(gl.getProgramInfoLog(program));
     for (const shader of gl.getAttachedShaders(program)) console.warn(gl.getShaderInfoLog(shader));
@@ -86,7 +93,6 @@ export function renderer(canvas, build) {
   const morph = location('morph'), coverage = location('coverage');
   const wheelRadius = location('wheelRadius');
   const neighbour = location('neighbour'), toLocal = location('toLocal'), dye = location('dye');
-  const meshes = new Map(), edges = wireframe(() => decode(kernel));
   let capital, adjacent;
 
   function indices(data) {
@@ -106,7 +112,7 @@ export function renderer(canvas, build) {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, 3, packed ? gl.SHORT : gl.FLOAT, packed, stride, i * stride / 2);
     }
-    const mesh = { vao, count: faces?.length ?? points.length / 6, triangles: faces && indices(faces) };
+    const mesh = { vao, closed: closed.test(name), count: faces?.length ?? points.length / 6, triangles: faces && indices(faces) };
     if (name === 'dot' || /^[HSolau]$/.test(name)) mesh.faces = faces;
     if (name.startsWith('wheel')) mesh.radius = pitch * Number(name.slice(5));
     meshes.set(name, mesh);
@@ -137,6 +143,9 @@ export function renderer(canvas, build) {
     gl.bindVertexArray(mesh.vao);
     if (mesh.radius) gl.uniform1f(wheelRadius, mesh.radius);
     shadows(paint === finishes.shadow);
+    // The near side covers the far side. Only an opening dial shows both.
+    if (mesh.closed && !(opening && name === 'dial')) gl.enable(gl.CULL_FACE);
+    else gl.disable(gl.CULL_FACE);
     gl.uniform1i(material, paint);
     gl.uniform1i(swiss, country);
     gl.uniform3fv(origin, position);
@@ -179,7 +188,7 @@ export function renderer(canvas, build) {
     fit(width) {
       if (canvas.width === width) return;
       canvas.width = width;
-      canvas.height = Math.round(width * 1.52 / 3.2);
+      canvas.height = Math.max(1, Math.round(width * 1.52 / 3.2));
       gl.viewport(0, 0, width, canvas.height);
     },
     begin(wind, ms, pointer, color, clock, bend = 0, glass, showNormals = false) {

@@ -31,7 +31,7 @@ export async function woolDevice(geometry, lost) {
       buffer.unmap();
       return buffer;
     }
-    const [ring, yarn] = geometry();
+    const [ring, yarn] = await geometry();
     const points = upload(ring.points, usage.VERTEX);
     const faces = upload(ring.faces, usage.INDEX);
     const count = yarn.points.length / 18, indices = ring.faces.length;
