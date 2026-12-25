@@ -19,7 +19,7 @@ export function start(source) {
   const budget = quality();
   const hint = select('.hint'), invitation = hint.textContent;
   const slots = [0, 1, 3];
-  let bitmap, local;
+  let bitmap, local, releaseSurface;
   const state = { watch: 0, winding: 0, progress: 0, from: 0, take: 0, pointer: { x: 0, y: 0, active: 0 }, wind: 0 };
   const aim = { x: 0, y: 0, active: 0 };
   let width = 0, target = 0, shown = 0, drag;
@@ -61,7 +61,15 @@ export function start(source) {
     shown = index;
     last = null;
     if (pending) pending.discard = true;
-    canvas.hidden = true;
+    if (!canvas.hidden) {
+      canvas.hidden = true;
+      clearTimeout(releaseSurface);
+      releaseSurface = setTimeout(() => {
+        if (!canvas.hidden) return;
+        if (local) local.fit(1);
+        else canvas.width = canvas.height = 1;
+      }, 30000);
+    }
     code.setAttribute('hidden', '');
     for (const node of [...cuts, ...sparks]) node.hidden = true;
     showInk([index, index, true, index]);
@@ -467,9 +475,9 @@ export function start(source) {
   function connect(source) {
     if (!window.Worker) return;
     // These two faces may only appear for a few frames. Decode them while the meshes build.
-    for (const font of ['italic 800 1em "Literata Display"', '700 1em "B612 Mono"']) {
-      document.fonts.load(font).catch(() => {});
-    }
+    document.fonts.forEach(face => {
+      if (face.status === 'unloaded') face.load().catch(() => {});
+    });
     const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
     try {
       const initial = budget.pixels(width || area.getBoundingClientRect().width, devicePixelRatio);
