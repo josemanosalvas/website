@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pitch, toothStep, wheels } from '../src/watch.js';
-import { models, advanceMesh, dot, ring } from '../src/models.js';
+import { models, advanceMesh, closed, dot, ring } from '../src/models.js';
 import materials from '../src/materials.json' with { type: 'json' };
 import { durations, scene } from '../src/timeline.js';
 import { advance, centres, liftWord } from '../src/play.js';
@@ -38,6 +38,34 @@ test('every inflated stroke joins each triangle edge to its opposite', () => {
       balance.set(edge, (balance.get(edge) ?? 0) + (a < b ? 1 : -1));
     }
     for (const count of balance.values()) assert.equal(count, 0, name);
+  }
+});
+
+test('every mesh drawn without its far side is closed and faces outwards', () => {
+  const names = Object.keys(models).filter(name => closed.test(name));
+  assert.equal(names.length, 17);
+  for (const [width] of grids) for (const name of names) {
+    const { points, faces } = models[name](width);
+    // Hard edges and seams repeat a position. Join the copies first.
+    const ids = new Map(), balance = new Map();
+    const corner = i => {
+      const key = [0, 1, 2].map(k => Math.round(points[i * 6 + k] * 1e6)).join();
+      if (!ids.has(key)) ids.set(key, ids.size);
+      return ids.get(key);
+    };
+    let volume = 0;
+    for (let i = 0; i < faces.length; i += 3) {
+      const [a, b, c] = faces.slice(i, i + 3).map(corner);
+      if (a === b || b === c || c === a) continue;
+      for (const [from, to] of [[a, b], [b, c], [c, a]]) {
+        const edge = Math.min(from, to) + ',' + Math.max(from, to);
+        balance.set(edge, (balance.get(edge) ?? 0) + (from < to ? 1 : -1));
+      }
+      const [p, q, r] = [0, 1, 2].map(k => points.slice(faces[i + k] * 6, faces[i + k] * 6 + 3));
+      volume += p[0] * (q[1] * r[2] - q[2] * r[1]) + p[1] * (q[2] * r[0] - q[0] * r[2]) + p[2] * (q[0] * r[1] - q[1] * r[0]);
+    }
+    for (const count of balance.values()) assert.equal(count, 0, `${name} at ${width}px has a hole`);
+    assert.ok(volume > 0, `${name} at ${width}px is inside out`);
   }
 });
 

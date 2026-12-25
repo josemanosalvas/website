@@ -17,8 +17,10 @@ import subprocess
 import sys
 import tempfile
 from html.parser import HTMLParser
+from itertools import permutations
 from pathlib import Path
 from typing import NamedTuple
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from pack import PRIVATE, pack
 import brotli
@@ -287,11 +289,18 @@ def build(outlines=False):
 
     links = re.findall(r'<link rel="stylesheet" href="([^"]+)">', page)
     scripts = re.findall(r'<script src="([^"]+)"></script>', page)
-    if len(links) != 1 or len(scripts) != 2 or len(re.findall(r"<script\b", page)) != 2:
-        stop('src/page.html must have one <link rel="stylesheet" href="…"> and two <script src="…"></script>, '
-             "and no other script")
-    style = "\n".join([*map(face_rule, FACES, cuts), (SRC / links[0]).read_text(encoding="utf-8")])
-    page = page.replace(f'<link rel="stylesheet" href="{links[0]}">', f"<style>{style}</style>")
+    if links != ["page.css", "explore.css"] or scripts != ["theme.js", "entry.js"] or page.count("<script") != 2:
+        stop("Expected the greeting and explorer styles, theme and entry scripts in src/page.html")
+    # Delay faces used exclusively by the animated letters until after the footer.
+    first, late = [], []
+    for face, data in zip(FACES, cuts):
+        rules = late if all(key.startswith("glyph.") for key in face.draws) else first
+        rules.append(face_rule(face, data))
+    for link, rules in zip(links, [first, late]):
+        style = (SRC / link).read_text(encoding="utf-8")
+        fonts = "".join(rules)
+        style = fonts + style if link == "page.css" else style + fonts
+        page = page.replace(f'<link rel="stylesheet" href="{link}">', f"<style>{style}</style>")
     # esbuild reads shaders as text, so it bundles a copy of src/ in which they are already minified.
     with tempfile.TemporaryDirectory() as folder:
         copy = Path(folder) / "src"
@@ -317,6 +326,8 @@ def build(outlines=False):
 
     page = minify_html.minify(page, minify_css=True)
     built = page.encode()
+    if not outlines:
+        built = order_fonts(built)
     fetched, styles = [], []
 
     class Fetches(HTMLParser):
@@ -347,6 +358,27 @@ def build(outlines=False):
     return built, sum(map(len, cuts))
 
 
+def order_fonts(page):
+    # Only reorder independent @font-face rules within the same stylesheet.
+    first, late = [re.findall(rb"@font-face\{[^}]+\}", sheet)
+                   for sheet in re.findall(rb"<style>(.*?)</style>", page, re.S)]
+    if (len(first), len(late)) != (3, 2) or any(b"".join(group) not in page for group in [first, late]):
+        stop("Expected three adjacent greeting faces and two adjacent animation faces")
+
+    def candidates():
+        for start in permutations(first):
+            head = page.replace(b"".join(first), b"".join(start))
+            for end in permutations(late):
+                html = head.replace(b"".join(late), b"".join(end))
+                wire = brotli.compress(html, mode=brotli.MODE_TEXT, quality=11)
+                if b"</footer>" in brotli.Decompressor().process(wire[:16384]):
+                    yield len(wire), html
+    best = min(candidates(), default=None)
+    if not best:
+        stop("The greeting and footer no longer fit in the first 16 KiB of Brotli")
+    return best[1]
+
+
 def compress(built):
     br = brotli.compress(built, mode=brotli.MODE_TEXT, quality=11)
     if len(br) > BROTLI_LIMIT:
@@ -359,23 +391,35 @@ def compress(built):
 
 
 def release(folder, built, br):
-    """Produce equivalent HTTP responses. No script or decoder ships to the visitor."""
+    """Keep the loose files for inspection and the hidden Apache rules in the ZIP."""
     import zopfli.gzip
 
     gz = zopfli.gzip.compress(built, numiterations=80)
     if brotli.decompress(br) != built or gzip.decompress(gz) != built:
         stop("compressed response did not round-trip")
+    files = {
+        "index.html": built,
+        "OFL.txt": (ROOT / "OFL.txt").read_bytes(),
+        "index.html.br": br,
+        "index.html.gz": gz,
+        ".htaccess": (ROOT / "tools/infomaniak.htaccess").read_bytes(),
+    }
+    archive = folder.with_name(folder.name + ".zip")
+    if archive.exists():
+        stop(f"{archive} already exists")
     folder.mkdir(parents=True)
-    for suffix, data in [("", built), (".br", br), (".gz", gz)]:
-        (folder / ("index.html" + suffix)).write_bytes(data)
-    shutil.copyfile(ROOT / "OFL.txt", folder / "OFL.txt")
-    print(f"Verified Brotli {len(br):,} B and gzip {len(gz):,} B in {folder}")
+    with ZipFile(archive, "x") as package:
+        for name, data in files.items():
+            (folder / name).write_bytes(data)
+            method = ZIP_STORED if name.endswith((".br", ".gz")) else ZIP_DEFLATED
+            package.write(folder / name, name, compress_type=method, compresslevel=9)
+    print(f"Verified Brotli {len(br):,} B and gzip {len(gz):,} B in {folder} and {archive}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--release", type=Path, metavar="DIR", help="write and verify compressed variants in a new directory")
+    mode.add_argument("--release", type=Path, metavar="DIR", help="build the Starter upload in a new DIR and DIR.zip")
     mode.add_argument("--outlines", action="store_true", help="write the silhouette test page to stdout")
     mode.add_argument("--check", action="store_true",
                         help="write nothing; fail if index.html is not what the source builds, "

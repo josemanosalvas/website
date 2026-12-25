@@ -18,6 +18,7 @@ its custom type that falls back to a system font. The full run takes several min
   --interactions exercise the controls, accessibility, reduced motion and WebGL fallback
   --webgpu       require hardware WebGPU, brush the wool and check it settles
   --swiftshader  run the WebGPU test on Chromium’s software adapter for CI
+  --cold DIR     hold the release at 16 KiB and check first paint and layout stability
   --profile      measure the live opening on this computer using the system graphics driver
   --letters      check letter outlines and reversals against the resting SVG in this checkout
   --fast         compare pixels at rest only, and the heading's elements in every frame
@@ -185,7 +186,7 @@ function findChrome(named) {
 const chromeFlags = [
   '--headless=new', '--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check',
   // Nothing may reach the network: neither the page nor Chrome's own services.
-  '--proxy-server=127.0.0.1:9', '--host-resolver-rules=MAP * ~NOTFOUND', '--no-pings',
+  '--proxy-server=127.0.0.1:9', '--no-pings',
   '--disable-extensions', '--disable-default-apps', '--disable-sync', '--disable-background-networking',
   '--disable-component-update', '--disable-domain-reliability', '--disable-breakpad', '--disable-crash-reporter',
   '--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,CertificateTransparencyComponentUpdater',
@@ -200,7 +201,7 @@ const chromeFlags = [
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
 ];
 
-function startChrome(path, folder, native, swiftshader) {
+function startChrome(path, folder, native, swiftshader, cold) {
   const profile = join(folder, 'profile');
   mkdirSync(join(profile, 'tmp'), { recursive: true });
   // Chrome's lock socket goes in TMPDIR and its path must be short, so TMPDIR is relative.
@@ -212,7 +213,10 @@ function startChrome(path, folder, native, swiftshader) {
       [...chromeFlags.filter(f => f !== '--disable-gpu-rasterization'), '--enable-gpu',
         '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader',
         '--enable-features=Vulkan', '--use-vulkan=swiftshader'] : chromeFlags;
-  const chrome = spawn('/bin/sh', ['-c', 'ulimit -c 0; exec "$0" "$@"', path, `--user-data-dir=${profile}`, ...flags], {
+  // Concurrent workers can round the dial inscription two ways, even on the same page.
+  const raster = native || cold ? [] : ['--disable-font-subpixel-positioning'];
+  const hosts = '--host-resolver-rules=MAP * ~NOTFOUND' + (cold ? ', EXCLUDE 127.0.0.1' : '');
+  const chrome = spawn('/bin/sh', ['-c', 'ulimit -c 0; exec "$0" "$@"', path, `--user-data-dir=${profile}`, hosts, ...raster, ...flags], {
     stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], cwd: profile, detached: true,
     env: { ...process.env, TMPDIR: 'tmp', CHROME_CONFIG_HOME: profile, BREAKPAD_DUMP_LOCATION: join(profile, 'crash') },
   });
@@ -245,7 +249,7 @@ function startChrome(path, folder, native, swiftshader) {
   return { send, listen: (listener) => listeners.add(listener), stop };
 }
 
-async function openTab(chrome, url, { view, scheme, moving, webgl, instrument, setup }) {
+async function openTab(chrome, url, { view, scheme, moving, webgl, instrument, setup, beforeLoad }) {
   const { targetId } = await chrome.send('Target.createTarget', { url: 'about:blank', newWindow: true });
   const { sessionId } = await chrome.send('Target.attachToTarget', { targetId, flatten: true });
   const send = (method, params) => chrome.send(method, params, sessionId);
@@ -263,7 +267,7 @@ async function openTab(chrome, url, { view, scheme, moving, webgl, instrument, s
     if (method === 'Page.loadEventFired') load.resolve();
     if (method === 'Runtime.exceptionThrown') problems.add(`page error: ${describe(params.exceptionDetails.exception)}`);
     if (method === 'Runtime.consoleAPICalled' && params.type === 'error') problems.add(`page error: ${params.args.map(describe).join(' ')}`);
-    if (method === 'Network.requestWillBeSent' && ![url, 'data:', 'blob:'].some((own) => params.request.url.startsWith(own))) {
+    if (method === 'Network.requestWillBeSent' && params.request.url !== url && !/^(data|blob):/.test(params.request.url)) {
       problems.add(`network request: ${params.request.url}`);
     }
   });
@@ -276,6 +280,7 @@ async function openTab(chrome, url, { view, scheme, moving, webgl, instrument, s
   if (setup) await send('Page.addScriptToEvaluateOnNewDocument', { source: setup });
   if (instrument) await send('Performance.enable', { timeDomain: 'threadTicks' });
   await send('Page.navigate', { url });
+  if (beforeLoad) await beforeLoad(run);
   await load.promise;
   return { send, run, problems, close: () => chrome.send('Target.closeTarget', { targetId }) };
 }
@@ -523,7 +528,10 @@ function preparePages(ref, page, folder) {
 async function main() {
   const given = { type: 'boolean' }, value = { type: 'string' };
   const { values: options, positionals: [ref = 'HEAD', ...extra] } = parseArgs({
-    allowPositionals: true, options: { help: given, letters: given, inspect: value, device: value, profile: given, webgpu: given, swiftshader: given, interactions: given, fast: given, diff: value, page: value, chrome: value },
+    allowPositionals: true, options: {
+      help: given, cold: value, letters: given, inspect: value, device: value, profile: given,
+      webgpu: given, swiftshader: given, interactions: given, fast: given, diff: value, page: value, chrome: value,
+    },
   });
   if (options.help) return void console.log(usage);
   if (extra.length) throw new Error(`one commit at a time, not also ${extra.join(' ')}`);
@@ -555,9 +563,17 @@ async function main() {
   try {
     const native = options.profile || options.webgpu;
     if (native && options.swiftshader) throw new Error('Choose either hardware or software rendering');
-    const test = options.interactions || native || options.swiftshader;
+    const test = options.cold || options.interactions || native || options.swiftshader;
     const urls = options.letters || test ? null : preparePages(ref, options.page, folder);
-    chrome = startChrome(chromePath, folder, native, options.swiftshader);
+    chrome = startChrome(chromePath, folder, native, options.swiftshader, options.cold);
+    if (options.cold) {
+      try {
+        const { coldStart } = await import('./cold.mjs');
+        return await coldStart(options.cold, [inMotion[0], atRest[3]], (url, scene) => openTab(chrome, url, scene));
+      } finally {
+        await chrome.stop();
+      }
+    }
     if (test) return await checkPage(chrome, options);
     if (options.letters) return await checkOutlines(chrome, folder);
     process.exitCode = await comparePages(chrome, urls, options) ? 0 : 1;
