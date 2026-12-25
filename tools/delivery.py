@@ -7,7 +7,7 @@ import socket
 import subprocess
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from http.client import HTTPConnection, HTTPSConnection
 from pathlib import Path
 from zipfile import ZipFile
@@ -143,20 +143,30 @@ def check(connect, files, local=None):
 
 
 def redirects(local=None):
-    cases = [(HTTPConnection, HOST), (HTTPConnection, "www." + HOST)]
-    if not local:
-        cases.append((HTTPSConnection, "www." + HOST))
+    cases = [(HTTPConnection, HOST), (HTTPConnection, "www." + HOST),
+             (HTTPSConnection, "www." + HOST)]
     for protocol, host in cases:
         connection = local() if local else protocol(host, timeout=10)
         try:
             path = "/OFL.txt?from=hola%20sal%C3%BC"
-            connection.request("GET", path, headers={"Host": host})
+            headers = {"Host": host}
+            if local:
+                headers["X-Forwarded-Proto"] = "https" if protocol is HTTPSConnection else "http"
+            connection.request("GET", path, headers=headers)
             response = connection.getresponse()
-            assert response.status == 308, (host, response.status)
+            assert response.status == 307, (host, response.status)
             assert response.getheader("Location") == f"https://{HOST}{path}", response.getheader("Location")
         finally:
             connection.close()
     print("Canonical redirects kept the path and query.")
+    if local:
+        for extra in [{"X-Forwarded-Proto": "https"}, {}]:
+            with closing(local()) as connection:
+                connection.request("GET", "/", headers={"Host": HOST, "Accept-Encoding": BROWSER, **extra})
+                response = connection.getresponse()
+                assert response.status == 200 and not response.getheader("Location"), (extra, response.status)
+                assert response.getheader("Content-Encoding") == "br"
+        print("Forwarded HTTPS and missing protocol headers did not redirect the canonical host.")
 
 
 def main():

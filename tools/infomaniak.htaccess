@@ -17,11 +17,11 @@
 </Files>
 
 RewriteEngine On
-# Keep local tests and hosting previews on their own origins.
+# Starter terminates TLS upstream. Never infer HTTP from a missing header.
 RewriteCond %{HTTP_HOST} ^(www\.)?josemanosalvas\.ch(:[0-9]+)?$ [NC]
-RewriteCond %{HTTPS} off [OR]
+RewriteCond %{HTTP:X-Forwarded-Proto} ^http$ [NC,OR]
 RewriteCond %{HTTP_HOST} ^www\. [NC]
-RewriteRule ^ https://josemanosalvas.ch%{REQUEST_URI} [R=308,L,NE]
+RewriteRule ^ https://josemanosalvas.ch%{REQUEST_URI} [R=307,L,NE]
 
 RewriteRule !^(?:index\.html)?$ - [L]
 RewriteCond %{REQUEST_FILENAME} ^(.*/)
