@@ -18,6 +18,9 @@ export function work() {
   }
 
   const jobs = {};
+  // Negative width means reduced motion. Build only on demand in that case.
+  const opening = Number(self.name) < 0 ? [] : ['flag', 'S', 'a', 'wool', 'dot', 'l', 'u',
+    'pen', 'clip', 'collar', 'o', 'H', 'condor'];
   let wool;
   const stage = canvas && renderer(canvas, (name, deadline) => {
     const build = models[name];
@@ -27,10 +30,18 @@ export function work() {
     const buffers = pack(mesh);
     if (wool && (name === 'fibres' || name === 'o')) wool[name] = buffers;
     return buffers;
-  });
+  }, opening);
 
   if (stage) {
-    let gpu;
+    let gpu, lastDraw;
+    // Keep the pipelines and meshes warm. Only the full-size render targets expire.
+    function trim() {
+      const remaining = 30000 - (performance.now() - lastDraw);
+      if (remaining > 0) return setTimeout(trim, remaining);
+      stage.fit(1);
+      gpu?.trim();
+      lastDraw = null;
+    }
     function fallback() {
       if (gpu === null) return;
       gpu?.close();
@@ -70,13 +81,12 @@ export function work() {
         image = canvas.transferToImageBitmap();
       }
       postMessage({ image, pose }, [image]);
+      if (lastDraw == null) setTimeout(trim, 30000);
+      lastDraw = performance.now();
     };
     postMessage('ready');
 
     // Prepare the two automatic changes, yielding to frame requests every few ms.
-    // A negative width means reduced motion. In that case build only on demand.
-    const opening = ['flag', 'S', 'a', 'wool', 'dot', 'l', 'u',
-      'pen', 'clip', 'collar', 'o', 'H', 'condor'];
     function prepare() {
       if (stage.prepare(opening[0], performance.now() + 4)) opening.shift();
       if (opening.length) setTimeout(prepare);
@@ -88,7 +98,7 @@ export function work() {
       scene(stage, { progress: .08, from: 0, take: 0, wind: 0, clock: [0, 0, 0],
         pointer: { x: 0, y: 0, active: 0 }, ink: [0, 0, 0] });
       canvas.transferToImageBitmap().close();
-      setTimeout(prepare);
+      if (opening.length) setTimeout(prepare);
     }
   } else {
     // Some WebKit builds expose WebGL only on the page. Move the buffers there without a copy.
