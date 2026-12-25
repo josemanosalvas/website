@@ -1,0 +1,111 @@
+<style>
+  body { display: block; padding: 0; min-height: 0 }
+  header, footer, .name, .role, .switch { display: none }
+  main { display: block; padding: 0 }
+  h1 { display: block }
+  :root { --width: min(100vw, 68rem) }
+  .stage { margin: auto; overflow: hidden; pointer-events: none }
+  .isolate { position: absolute; inset-block: 0; box-shadow: 0 0 0 100vw color-mix(in srgb,var(--paper) 85%,transparent) }
+  .dock { width: min(95vw, 60rem); margin: 0 auto 1.5rem; font-size: .875rem; font-variant-numeric: tabular-nums }
+  .dock div { display: flex; align-items: center; gap: .5rem; margin-top: .75rem; flex-wrap: wrap }
+  .dock :is(button, select) { border: 1px solid var(--line); border-radius: 1.5rem; padding: .5rem .875rem; color: var(--ink); background: var(--paper); font: inherit }
+  .dock button[aria-pressed=true] { color: var(--paper); background: var(--ink) }
+  .dock input { flex: 1; min-width: 100px; accent-color: #eb3825 }
+  .dock output { margin-left: auto }
+  @media (max-width: 480px) { .dock :is(button,select) { padding: .4rem .55rem } }
+</style>
+<section class="dock" aria-label="Greeting inspector">
+  <div>
+    <select aria-label="Transition">
+      <option>Hola → Salü · Clock</option><option>Salü → Hola · Sun</option>
+      <option>Hola → Salü · Steel</option><option>Salü → Hola · Wool</option>
+    </select>
+    <button id="light">Theme</button>
+    <output>Loading models…</output>
+  </div>
+  <div id="isolate" role="group" aria-label="Isolate letter"></div>
+  <div>
+    <button id="prev" aria-label="Previous frame">−1</button>
+    <input type="range" min="0" step="1" value="0" aria-label="Milliseconds">
+    <button id="next" aria-label="Next frame">+1</button>
+    <select id="fps" aria-label="Frame rate"><option>60</option><option>120</option><option>30</option></select>
+  </div>
+</section>
+<script>
+(async () => {
+  const find = q => document.querySelector(q);
+  const take = find('.dock select'), time = find('.dock input'), label = find('.dock output');
+  const sheet = document.createElement('div');
+  sheet.className = 'isolate';
+  find('.stage').append(sheet);
+  let current = 0, busy = false, revision = 0, slot = 0;
+  function isolate(index) {
+    slot = index;
+    const bounds = [0, 33, 59, 71, 100];
+    const names = take.selectedIndex % 2 ? ['S → H', 'a → o', 'l', 'ü → a'] : ['H → S', 'o → a', 'l', 'a → ü'];
+    sheet.hidden = !slot;
+    if (slot) {
+      sheet.style.left = bounds[slot - 1] + '%';
+      sheet.style.right = 100 - bounds[slot] + '%';
+    }
+    Array.from(find('#isolate').children).forEach((button, i) => {
+      button.textContent = i ? names[i - 1] : 'Word';
+      button.setAttribute('aria-pressed', String(i === slot));
+    });
+  }
+  for (let i = 0; i <= 4; i++) {
+    const button = document.createElement('button');
+    button.onclick = () => isolate(i);
+    find('#isolate').append(button);
+  }
+  // Let the actual page own all letter placement, cuts and drawing. Advance
+  // to the chosen take only by completing the intervening gestures.
+  async function seek() {
+    revision++;
+    if (busy) return;
+    busy = true;
+    try {
+      let version;
+      do {
+        version = revision;
+        while (current !== take.selectedIndex) {
+          await scrub(1);
+          current = (current + 1) % durations.length;
+          await scrub(0);
+        }
+        const ms = time.valueAsNumber;
+        await scrub(ms / durations[current], true);
+        label.textContent = ms + ' / ' + durations[current] + ' ms';
+      } while (version !== revision);
+    } finally { busy = false; }
+  }
+  await __clock.rendered();
+  await document.fonts.ready;
+  await __clock.painted();
+  if (!find('.stage').classList.contains('draggable')) {
+    label.textContent = 'WebGL 2 is unavailable';
+    return;
+  }
+  setup(true);
+  await scrub(0);
+  take.onchange = () => {
+    time.max = durations[take.selectedIndex];
+    time.value = 0;
+    isolate(slot);
+    seek();
+  };
+  time.oninput = seek;
+  find('#light').onclick = () => { find('.theme').click(); seek(); };
+  function step(direction) {
+    const fps = +find('#fps').value;
+    const pos = time.valueAsNumber * fps / 1000;
+    const frame = direction > 0 ? Math.floor(pos + .061) + 1 : Math.ceil(pos - .061) - 1;
+    time.value = Math.round(frame * 1000 / fps);
+    seek();
+  }
+  find('#prev').onclick = () => step(-1);
+  find('#next').onclick = () => step(1);
+  window.addEventListener('resize', seek);
+  take.onchange();
+})().catch(error => document.querySelector('.dock output').textContent = error.message);
+</script>

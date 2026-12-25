@@ -1,154 +1,238 @@
-// WebGL: the one canvas, its two programs and their pictures. Where there is none, the letters still change.
-import greetings from './greetings.json';
-import quadSource from './shaders/quad.glsl';
-import modelSource from './shaders/model.glsl';
-import clothSource from './shaders/cloth.glsl';
-import { N, inflate } from './inflate.js';
-import { banner, poses } from './sprite.js';
-import { heading } from './measure.js';
+import { pitch } from './watch.js';
+import finishes from './materials.json' with { type: 'json' };
+import { arms, palette } from './ecuador.palette';
+import shape from './shaders/shape.glsl';
+import finish from './shaders/finish.glsl';
+import { wireframe } from './edges.js';
+import kernel from './edges.wasm';
 
-export const side = .4, above = .5;   // em of canvas to the left of the word and above its top
-export let ratio, px, base;           // set by fit(): device pixels in a CSS pixel and in an em, and the baseline's y on the canvas
-export const props = [];              // for each greeting: { letter, poses, banner }
-
-const canvas = document.createElement('canvas');
-let gl, model, cloth, building = null;
-
-canvas.addEventListener('webglcontextlost', (lost) => { lost.preventDefault(); gl = null; canvas.hidden = true; });
-canvas.addEventListener('webglcontextrestored', () => { building = null; });
-
-// Set-up stops for one of these between steps, so a visitor's first taps are not kept waiting.
-export const breath = () => new Promise((go) => { setTimeout(go); });
-
-function compile(type, source) {
-  const made = gl.createShader(type);
-  gl.shaderSource(made, source);
-  gl.compileShader(made);
-  if (!gl.getShaderParameter(made, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(made));
-  return made;
+// Undo the neighbour's three rotations and scale, once for the whole reflection.
+function inverse(size, rotation) {
+  const [cx, cy, cz] = rotation.map(Math.cos), [sx, sy, sz] = rotation.map(Math.sin);
+  return [
+    cy * cz, -cx * sz - sx * sy * cz, sx * sz - cx * sy * cz,
+    cy * sz, cx * cz - sx * sy * sz, -sx * cz - cx * sy * sz,
+    sy, sx * cy, cx * cy,
+  ].map((v, i) => v / size[i % 3]);
 }
 
-// A program, as `made`, with the place of each of its uniforms under the uniform's letter.
-function link(fragmentSource) {
-  const made = gl.createProgram(), uniforms = { made };
-  gl.attachShader(made, compile(gl.VERTEX_SHADER, quadSource));
-  gl.attachShader(made, compile(gl.FRAGMENT_SHADER, fragmentSource));
-  gl.bindAttribLocation(made, 0, 'p');
-  gl.linkProgram(made);
-  if (!gl.getProgramParameter(made, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(made));
-  for (let i = gl.getProgramParameter(made, gl.ACTIVE_UNIFORMS); i--;) {
-    const { name: uniform } = gl.getActiveUniform(made, i);
-    uniforms[uniform[0]] = gl.getUniformLocation(made, uniform);   // [0]: WebGL names the array I[0]
+// Rasterize the dial inscription once. Mipmaps keep it stable as the
+// clock turns edge-on or moves from the large inspection view to the o.
+function dialPrint(gl) {
+  const plate = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(384, 128) : document.createElement('canvas');
+  plate.width = 384;
+  plate.height = 128;
+  const ctx = plate.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, 384, 128);
+  ctx.fillStyle = '#141518';
+  ctx.textAlign = 'center';
+  ctx.font = '54px sans-serif';
+  for (const [i, letter] of [...'MONDAINE'].entries()) ctx.fillText(letter, 38 + 44 * i, 53);
+  ctx.font = 'bold 33px sans-serif';
+  ctx.fillText('SBB CFF FFS', 242, 106, 210);
+  ctx.fillStyle = '#d51b24';
+  ctx.fillRect(38, 76, 89, 35);
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 5;
+  ctx.stroke(new Path2D('M82 80V107M57 93H107M70 80L57 93L70 106M94 80L107 93L94 106'));
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, plate);
+  gl.generateMipmap(gl.TEXTURE_2D);
+}
+
+const decode = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+// The build maps each palette index to one printable ASCII character.
+function flagPrint(gl, program) {
+  const colors = new Uint32Array(decode(palette).buffer);
+  const pixels = new Uint32Array(4320);
+  for (let i = 0; i < 4320; i++) pixels[i] = colors[arms.charCodeAt(i) - 39];
+  gl.activeTexture(gl.TEXTURE1);
+  gl.uniform1i(gl.getUniformLocation(program, 'arms'), 1);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 60, 72, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pixels.buffer));
+  gl.generateMipmap(gl.TEXTURE_2D);
+}
+
+export function renderer(canvas, build) {
+  const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'low-power' });
+  if (!gl) return null;
+  const program = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER, shape], [gl.FRAGMENT_SHADER, finish]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
   }
-  return uniforms;
-}
+  gl.linkProgram(program);
+  // Give the driver the shader work before rasterizing the dial lettering.
+  gl.flush();
+  dialPrint(gl);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    console.warn(gl.getProgramInfoLog(program));
+    for (const shader of gl.getAttachedShaders(program)) console.warn(gl.getShaderInfoLog(shader));
+    return null;
+  }
+  gl.useProgram(program);
+  flagPrint(gl, program);
+  const location = (name) => gl.getUniformLocation(program, name);
+  const normals = location('normals');
+  const origin = location('origin'), scale = location('scale'), angle = location('angle');
+  const material = location('finish'), swiss = location('swiss'), wave = location('wave'), wire = location('construction');
+  const hands = location('hands'), cursor = location('cursor'), time = location('time'), ink = location('ink');
+  const twist = location('twist'), lens = location('lens');
+  const morph = location('morph'), coverage = location('coverage');
+  const wheelRadius = location('wheelRadius');
+  const neighbour = location('neighbour'), toLocal = location('toLocal'), dye = location('dye');
+  const meshes = new Map(), edges = wireframe(() => decode(kernel));
+  let capital, adjacent;
 
-// `upload` fills the texture, and `smaller` is how it is read when it is drawn smaller than it is.
-function texture(smaller, upload) {
-  const made = gl.createTexture(), set = (setting, value) => gl.texParameteri(gl.TEXTURE_2D, setting, value);
-  gl.bindTexture(gl.TEXTURE_2D, made);
-  upload();
-  set(gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  set(gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  set(gl.TEXTURE_MIN_FILTER, smaller);
-  return made;
-}
+  function indices(data) {
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    return buffer;
+  }
 
-const fieldTexture = (field) => texture(gl.LINEAR, () => {
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, N, N, 0, gl.RGBA, gl.FLOAT, field);
-});
+  function upload(name, { points, faces }) {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, points, gl.STATIC_DRAW);
+    const packed = points instanceof Int16Array, stride = points.BYTES_PER_ELEMENT * 6;
+    for (let i = 0; i < 2; i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, 3, packed ? gl.SHORT : gl.FLOAT, packed, stride, i * stride / 2);
+    }
+    const mesh = { vao, count: faces?.length ?? points.length / 6, triangles: faces && indices(faces) };
+    if (name === 'dot' || /^[HSolau]$/.test(name)) mesh.faces = faces;
+    if (name.startsWith('wheel')) mesh.radius = pitch * Number(name.slice(5));
+    meshes.set(name, mesh);
+    return mesh;
+  }
 
-// Colours are multiplied by their alpha on the way in, which is what the blend in connect() expects.
-const withTexture = ({ canvas: picture, aspect, edges }) => ({
-  aspect,
-  edges,
-  tex: texture(gl.LINEAR_MIPMAP_LINEAR, () => {
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.generateMipmap(gl.TEXTURE_2D);
-  }),
-});
+  // A scrub can reach a mesh before its background job finishes. A draw
+  // omits the deadline to finish that same job immediately.
+  function prepare(name, deadline) {
+    const mesh = meshes.get(name);
+    if (mesh) return mesh;
+    const data = build(name, deadline);
+    if (data) return upload(name, data);
+  }
 
-// The programs, and the unit square both draw: quad.glsl reads its corners at location 0.
-function connect() {
-  model = link(modelSource);
-  cloth = link(clothSource);
-  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-  gl.enable(gl.BLEND);
+  // A row of discs or a fan of rays shares the same depth and blend state.
+  let blending = false;
+  function shadows(on) {
+    if (on === blending) return;
+    blending = on;
+    if (on) gl.enable(gl.BLEND);
+    else gl.disable(gl.BLEND);
+    gl.depthMask(!on);
+  }
+
+  function solid(name, paint, country, position, size, rotation, construction, opening, opacity) {
+    const mesh = prepare(name);
+    gl.bindVertexArray(mesh.vao);
+    if (mesh.radius) gl.uniform1f(wheelRadius, mesh.radius);
+    shadows(paint === finishes.shadow);
+    gl.uniform1i(material, paint);
+    gl.uniform1i(swiss, country);
+    gl.uniform3fv(origin, position);
+    gl.uniform3fv(scale, size);
+    gl.uniform3fv(angle, rotation);
+    gl.uniform1f(wire, construction);
+    gl.uniform1f(coverage, opacity);
+    const stem = name === 'disc' || name === 'pen' || name === 'l';
+    gl.uniform3f(morph, opening, name === 'o' ? construction : 0, stem ? construction : 0);
+    if (mesh.triangles) gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+    else gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+    return mesh;
+  }
+
+  // Draw the polished capital last. Its reflection then follows the current
+  // frame even on the first frame of a drag or when scrubbing backwards.
+  function end() {
+    if (capital) {
+      if (adjacent) {
+        const { position, size, rotation, strength, paint } = adjacent;
+        gl.uniform4f(neighbour, ...position, strength);
+        gl.uniformMatrix3fv(toLocal, false, inverse(size, rotation));
+        gl.uniform1i(dye, paint);
+      } else gl.uniform4f(neighbour, 0, 0, 0, 0);
+      solid(...capital);
+    }
+    capital = adjacent = null;
+  }
+
+  gl.enable(gl.DEPTH_TEST);
+  gl.polygonOffset(1, 1);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-}
-
-async function dress(greeting) {
-  await breath();
-  const { field, rings } = await inflate(greeting.word[0], breath);
-  const tex = fieldTexture(field);
-  await breath();
-  return { letter: { tex, rings }, poses: (await poses(greeting)).map(withTexture), banner: withTexture(banner(greeting)) };
-}
-
-// `warm` is the caller's own slow work.
-async function setUp(warm) {
-  gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'low-power' });
-  if (!gl) return;
-  await breath();
-  connect();
-  for (const [i, greeting] of greetings.entries()) props[i] = await dress(greeting);
-  await warm();
-  canvas.hidden = true;
-  canvas.setAttribute('aria-hidden', 'true');
-  heading.append(canvas);
-}
-
-// Made once, and again after a lost context is restored. A failure leaves no context, so plain letters.
-export const ready = (warm) => (building ??= setUp(warm).catch((error) => { console.error(error); gl = null; }));
-
-export const live = () => Boolean(gl);
-
-// Sizes the canvas for a word `width` em wide at `em` pixels, and shows it.
-export function fit(width, em) {
-  ratio = Math.min(devicePixelRatio, 3);
-  px = em * ratio;
-  base = (above + .8) * px;   // .8 is the ascent tools/build.py gives every font
-  const wide = Math.ceil((width + 2 * side) * px), high = Math.ceil(1.34 * px);   // it ends .04 below the baseline
-  if (canvas.width !== wide || canvas.height !== high) {
-    canvas.width = wide; canvas.height = high;
-    gl.viewport(0, 0, wide, high);
-  }
-  canvas.style.cssText = `left:${-side}em;top:${-above}em;width:${wide / px}em;height:${high / px}em`;
-  canvas.hidden = false;
-}
-
-export const hide = () => { canvas.hidden = true; };
-
-export function clear() {
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-}
-
-// x and y are the rectangle's top left corner in canvas pixels; `floats` holds each one-number uniform under its letter.
-function draw(program, tex, x, y, w, h, floats) {
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.uniform2f(program.S, canvas.width, canvas.height);
-  gl.uniform4f(program.Q, x, y, w, h);
-  for (const letter in floats) gl.uniform1f(program[letter], floats[letter]);
-  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-}
-
-// The uniforms are explained in model.glsl.
-export function drawLetter({ tex, rings }, x, y, size, swell, tiltX, tiltY, shades, lacquer, front, inkColour) {
-  gl.useProgram(model.made);
-  gl.uniform2f(model.L, tiltX, tiltY);
-  gl.uniform3fv(model.I, shades);
-  gl.uniform3fv(model.K, inkColour);
-  draw(model, tex, x, y, size, size, { P: swell, M: lacquer, F: front, B: rings });
-}
-
-// The uniforms are explained in cloth.glsl and quad.glsl.
-export function drawPicture({ tex }, x, y, w, h, turn, out, wave, phase, clipLeft) {
-  gl.useProgram(cloth.made);
-  draw(cloth, tex, x, y, w, h, { R: turn, U: out, A: wave, W: phase, E: clipLeft });
+  return {
+    upload,
+    prepare,
+    end,
+    triangles: name => meshes.get(name).count / 3,
+    lines: name => meshes.get(name).lineCount / 2,
+    simd: edges.simd,
+    fit(width) {
+      if (canvas.width === width) return;
+      canvas.width = width;
+      canvas.height = Math.round(width * 1.52 / 3.2);
+      gl.viewport(0, 0, width, canvas.height);
+    },
+    begin(wind, ms, pointer, color, clock, bend = 0, glass, showNormals = false) {
+      gl.uniform1i(normals, showNormals);
+      if (glass) gl.uniform3fv(lens, glass);
+      else gl.uniform3f(lens, 0, 0, 0);
+      if (clock) gl.uniform3fv(hands, clock);
+      gl.disable(gl.SCISSOR_TEST);
+      shadows(false);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.uniform1f(wave, wind);
+      gl.uniform1f(time, ms);
+      gl.uniform1f(twist, bend);
+      gl.uniform3fv(ink, color);
+      gl.uniform3f(cursor, pointer.x, .61 - pointer.y * 1.52, pointer.active);
+    },
+    clip(left, right) {
+      end();
+      if (left === undefined) return gl.disable(gl.SCISSOR_TEST);
+      const x = Math.round(left * canvas.width);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(x, 0, Math.round(right * canvas.width) - x, canvas.height);
+    },
+    draw(name, paint, country, position, size, rotation, construction = 0, opening = 0, opacity = 1) {
+      if (paint === finishes.chrome || paint === finishes.mirror) {
+        if (name === 'H' || name === 'S') {
+          capital = [name, paint, country, position, size, rotation, construction, opening, opacity];
+          return;
+        }
+        gl.uniform4f(neighbour, 0, 0, 0, 0);
+      }
+      if (name === 'o' || name === 'bezel' || name === 'dial' || (name === 'a' && position[0] < .25)) {
+        adjacent = { position, size, rotation, paint, strength: (1 - construction) * opacity };
+      }
+      solid(name, paint, country, position, size, rotation, construction, opening, opacity);
+    },
+    drawEdges(name, position, size, rotation, dark) {
+      end();
+      // Nudge the solid back a fraction of a pixel so the front edges
+      // survive depth testing. Restore the triangle binding on its VAO.
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      const mesh = solid(name, -1, dark, position, size, rotation, 0, 0, 1);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      if (!mesh.lines) {
+        const lines = edges(mesh.faces);
+        mesh.lines = indices(lines);
+        mesh.lineCount = lines.length;
+        mesh.faces = null;
+      } else gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.lines);
+      gl.uniform1f(wire, 1);
+      gl.drawElements(gl.LINES, mesh.lineCount, gl.UNSIGNED_SHORT, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.triangles);
+      return mesh.count / 3;
+    },
+  };
 }

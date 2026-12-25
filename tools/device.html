@@ -1,0 +1,31 @@
+<style>
+  .test { position:fixed;z-index:10;left:50%;bottom:8px;translate:-50%;width:min(95vw,32rem);padding:1rem;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:1rem;box-shadow:0 3px 24px #0001;font-size:.9rem;text-align:center }
+  .test div { display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center }
+  .test select { font: inherit; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: .5rem }
+  .test button { padding:.625rem;text-decoration:underline }
+  .test output { display:block }
+  .test:has(button:disabled) {pointer-events:none}
+  .test:has(button:disabled) div {display:none}
+</style>
+<aside class="test">
+  <output role="status">Measure ten seconds of input, including GPU completion. The 120 Hz workload uses a timer, independent of the display.</output>
+  <div><select aria-label="Workload"><option>Wool</option><option>Greeting</option></select><button>Browser clock</button><button>120 Hz workload</button></div>
+</aside>
+<script>
+const keys = document.querySelectorAll('.test button'), out = document.querySelector('.test output');
+keys.forEach((key, i) => key.onclick = async () => {
+  keys.forEach(el => el.disabled = true);
+  out.textContent = 'Measuring… Keep this page visible.';
+  window.result = null;
+  try {
+    const r = window.result = await measure(Boolean(i), document.querySelector('.test select').value === 'Greeting');
+    out.textContent = r.workload + ' · ' + r.mode + ' · ' + r.pipeline + ' · ' + r.pixels + ' px · ' +
+      r.imagesPerSecond + ' images/s · 95th percentile · input to reply ' + r.p95InputToReplyMs +
+      ' ms · GPU fence wait ' + r.p95FenceWaitMs + ' ms · ' +
+      r.gapsOverTwoTicks + ' gaps over two ticks.' +
+      (r.longestWordChangeMs ? ' Longest gap between words ' + r.longestWordChangeMs + ' ms.' : '');
+    console.table(r);
+  } catch (error) { out.textContent = error.message; }
+  finally { keys.forEach(el => el.disabled = false); }
+});
+</script>
