@@ -12,8 +12,10 @@ const spring = t => 1 - Math.cos(10 * t) * Math.exp(-6 * t) * (1 - t);
 const rest = [0, 0, 0];
 const firstJump = 456, secondJump = 578, flightTime = 386;
 
-// The clock has six beats of its own. The return has room for one wing stroke.
 const beat = 120;
+// The cross, ö and ä each get one beat before the wool lands.
+const swissCuts = { italic: -405, glyphs: [-135, -15, 105], felt: 225 };
+const returnCuts = { italic: 20, glyphs: [90, 230, 360], felt: 510 };
 const flagHold = 2 * beat;
 export const durations = [18 * beat + flagHold, 14 * beat, 15 * beat, 12 * beat];
 
@@ -30,10 +32,7 @@ function greeting(stage, state) {
   const { progress, from, take, pointer, wind, ink, clock } = state;
   const swiss = !from;
   const elapsed = durations[take] * (from ? 1 - progress : progress);
-  // Both Swiss changes start inside the o. On the second visit the other
-  // letters start moving sooner, while the hands are still winding.
-  // After the dots land, give the open Swiss cross two beats before the
-  // final fade. Wind still follows the gesture, including on rewind.
+  // Hold the open cross for two beats while the cloth still follows the drag.
   const time = take === 0 ? elapsed - 6 * beat - Math.min(flagHold, Math.max(0, elapsed - 1860))
     : take === 2 ? (elapsed - 3 * beat) * 7 / 6 : elapsed;
   const span = (start, end) => clamp((time - start) / (end - start));
@@ -62,13 +61,14 @@ function greeting(stage, state) {
   if (take === 1) sun(cue);
   else if (take === 2) watch(cue);
   else wool(cue, swiss);
-  if (swiss && elapsed > 0 && (take === 0 ? time < 20 : time < 400)) {
+  const plus = swissCuts.glyphs[0];
+  if (swiss && elapsed > 0 && (take === 0 ? time < plus : time < 400)) {
     const open = smooth(clamp(elapsed / 210));
     // In the steel sequence the dial and the a meet edge-on. A quarter
     // turn ends at the same angular speed the reverse face starts with.
     const steel = take === 2;
     const t = span(230, 400);
-    const close = steel ? t * t * (2 - t) : smooth(span(-100, 20));
+    const close = steel ? t * t * (2 - t) : smooth(span(plus - beat, plus));
     const align = steel ? smooth(t) : 0;
     // Keep both radii still until the SVG has given up the entire outline.
     const lift = arc(travel(open));
@@ -82,8 +82,8 @@ function greeting(stage, state) {
 }
 
 function wool({ time, span, pose, model, shadow, cut, draw }, swiss) {
-  // Two cuts on the offbeat, then clay, chrome, mesh and ink.
-  if (time >= 78 && time < 163) {
+  const { italic, glyphs, felt } = swiss ? swissCuts : returnCuts;
+  if (time >= italic && time < 163) {
     cut(0, 'H', 'i', '', 1.08);
   } else if (time >= 163 && time < 840) {
     const strike = span(163, 405), peel = span(520, 840);
@@ -94,13 +94,12 @@ function wool({ time, span, pose, model, shadow, cut, draw }, swiss) {
     shadow(0, 1.25, .59 * (1 - peel), .076 * kick, swiss ? 0 : .296 * size);
   } else if (time >= 840) pose.ink[0] = +swiss;
 
-  // The second letter takes three quick typographic steps, then lands in wool.
-  if (time >= 20 && time < 225) {
-    const index = time < 68 ? 0 : time < 133 ? 1 : 2;
+  if (time >= glyphs[0] && time < felt) {
+    const index = time < glyphs[1] ? 0 : time < glyphs[2] ? 1 : 2;
     const colors = swiss ? ['#ef2d22', '#dc1c32', '#f25440'] : ['#145add', '#f5ac00', '#ed3323'];
     cut(1, index, '', colors[index], (swiss ? [1.08, 1, .91] : [1.08, .91, 1])[index]);
-  } else if (time >= 225 && time < 1110) {
-    const land = span(225, 510);
+  } else if (time >= felt && time < 1110) {
+    const land = span(felt, felt + 285);
     const kick = swiss ? arc(span(secondJump, 816)) : arc(span(755, 982));
     const lift = .09 * (1 - land) ** 2 + .055 * kick;
     const scale = .68 + .32 * spring(land);
@@ -115,30 +114,29 @@ function wool({ time, span, pose, model, shadow, cut, draw }, swiss) {
     shadow(1, 1.1, .68 * land * (1 - finish), lift);
   } else if (time >= 1110) pose.ink[1] = +swiss;
 
-  // The l stays planted. Its flag opens after the first burst and snaps shut last.
+  // The l stays planted. Its flag snaps shut last.
   if (time >= 296 && time < 1410) {
     const rise = spring(span(296, 565));
     const dip = swiss ? .37 * smooth(span(340, 520)) * (1 - smooth(span(868, 999))) : 0;
     const height = 1.121 + .115 * rise * (1 - smooth(span(1200, 1340))) - dip;
     model(2, 'l', material.ribbed, height / 2, 0, [1, height, 1], 0, 0, smooth(span(1250, 1410)));
-    const fly = spring(swiss ? span(923, 1095) : span(450, 800)) * (1 - smooth(span(1165, 1320)));
+    const fly = (swiss ? spring(span(923, 1095)) : smooth(span(625, 800))) * (1 - smooth(span(1165, 1320)));
     if (fly > .001) {
-      // Unroll the square from behind the stem. Scaling it horizontally
-      // would squeeze the white cross during both the opening and return.
+      // The Swiss square fits behind the stem. The wider Ecuadorian flag folds in shape.glsl.
       const side = .24, pole = centres[2] + .142;
       const x = swiss ? pole - side * (1 - clamp(fly)) : pole;
       draw('flag', material.cloth, swiss, [x, height - (swiss ? .27 : .325), -.055],
-        swiss ? [side, side, 1] : [.435 * fly, .29, 1], rest);
+        swiss ? [side, side, 1] : [.435, .29, 1], rest, 0, swiss ? 1 : fly);
     }
     shadow(2, .83, .58 * (1 - span(1200, 1410)));
   }
 
   const settle = smooth(span(1180, 1350));
-  // The last letter trails the first by a quarter second. The dots land separately.
-  if (time >= 46 && time < 202) {
-    cut(3, 'code', '', swiss ? '#e92820' : '#095bd7', .88 + .12 * spring(span(46, 192)));
-  } else if (time >= 202 && time < 413) {
-    cut(3, 'é', 'm', swiss ? '#e92820' : '#085ac7', 1 + .11 * arc(span(202, 345)));
+  if (swiss && time >= -315 && time < 45) {
+    cut(3, 'code', '', '#e92820', .88 + .12 * spring(span(-315, 35)));
+  } else if (swiss && time >= 45 && time < 413) {
+    // Scaling the é on entry shifts its outline on rewind in Chrome.
+    cut(3, 'é', 'm', '#e92820', 1 + .11 * arc(span(202, 345)));
   } else if (time >= 413 && time < 1350) {
     const fall = span(413, 625);
     const bounce = .085 * arc(span(625, 780)) + .025 * arc(span(780, 880));
@@ -245,10 +243,10 @@ function sun({ time, span, pose, model, shadow, cut, draw }) {
     shadow(1, 1.05, .64 * (1 - fade), y - .399);
   } else if (time >= 1620) pose.ink[1] = 0;
 
-  if (time >= 302 && time < 390) {
+  if (time >= 252 && time < 420) {
     cut(0, 'H', 'i', '#1856ff', 1.02);
-  } else if (time >= 390 && time < 1300) {
-    const flip = span(390, 687), ease = smooth(span(1150, 1300));
+  } else if (time >= 420 && time < 1300) {
+    const flip = span(420, 717), ease = smooth(span(1150, 1300));
     const tilt = .043 + .105 * arc(flip);
     model(0, 'H', material.blue, .51 + .125 * arc(flip), tilt, [.88 + .12 * spring(flip), 1, 1],
       Math.PI * (1 - smooth(flip)), 0, ease);
@@ -275,8 +273,8 @@ function watch({ time, span, pose, model, shadow }) {
     shadow(1, 1.14, .66 * face * (1 - close), lift);
   } else if (time >= 1520) pose.ink[1] = 1;
 
-  if (time >= 130 && time < 1140) {
-    const unwind = span(130, 603), fade = smooth(span(910, 1140));
+  if (time >= -50 && time < 1140) {
+    const unwind = span(-50, 490), fade = smooth(span(910, 1140));
     const bounce = arc(unwind);
     model(0, 'S', material.stripes, .51 + .105 * bounce, .043 + .39 * (1 - unwind), [1, 1, 1],
       -.97 * (1 - unwind) ** 2, 0, fade);
@@ -284,29 +282,29 @@ function watch({ time, span, pose, model, shadow }) {
   } else if (time >= 1140) pose.ink[0] = 1;
 
   // A column of individual brushed steel discs compresses into the shared stroke.
-  if (time >= 236 && time < 1310) {
+  if (time >= 130 && time < 1310) {
     const lock = smooth(span(891, 1210)), fade = smooth(span(1130, 1310));
-    const pitch = .1121 + .021 * smooth(span(236, 385)) * (1 - lock);
+    const pitch = .1121 + .021 * smooth(span(130, 335)) * (1 - lock);
     for (let i = 0; i < 10; i++) {
-      const pulse = arc(span(236 + i * 37, 615 + i * 37));
+      const pulse = arc(span(130 + i * 47, 560 + i * 47));
       const y = .05605 + i * pitch - .035 * pulse * Math.min(1, i);
       model(2, 'disc', i === 7 ? material.red : material.steel, y, 0, [1 - .42 * pulse, .105 + .0071 * lock, 1], 0, 0, fade);
     }
     shadow(2, .88, .52 * (1 - fade));
   }
-  if (time >= 358 && time < 1650) {
-    const flip = span(358, 734), fade = smooth(span(1420, 1650));
+  if (time >= 540 && time < 1650) {
+    const flip = span(540, 916), fade = smooth(span(1420, 1650));
     const size = .9 + .1 * spring(flip);
     model(3, 'u', material.pearl, .381 + .136 * arc(flip), -.048 - Math.PI * (1 - smooth(flip)), [size, size, 1],
       -.48 * arc(flip), 0, fade);
     shadow(3, 1.12, .62 * (1 - fade), .136 * arc(flip));
     for (const side of [-1, 1]) {
-      const t = span(476 + side * 85, 1040 + side * 85);
+      const t = span(658 + side * 85, 1222 + side * 85);
       if (!t) continue;
       const angle = (1 - smooth(t)) * Math.PI;
       const x = .026 + side * (.141 + .13 * (1 - t)) * Math.cos(angle);
-      const y = .834 + .29 * (1 - t) + .12 * side * Math.sin(angle) + .118 * arc(span(391, 745));
-      const r = spring(span(476 + side * 85, 715 + side * 85));
+      const y = .834 + .29 * (1 - t) + .12 * side * Math.sin(angle) + .118 * arc(span(573, 927));
+      const r = spring(span(658 + side * 85, 897 + side * 85));
       model(3, 'dot', side < 0 ? material.red : material.steel, y, 0, [r, r, r], 0, x, fade, side * Math.sin(angle) * .19);
     }
   } else if (time >= 1650) pose.ink[3] = 1;

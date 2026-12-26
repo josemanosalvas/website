@@ -39,6 +39,8 @@ void main() {
     local = normal;
     n = vec3(0, 0, 1);
   } else if (finish == MAT_CLOTH) {
+    // The Ecuadorian flag is wider than its pole. Fold the hidden part flat to keep the arms in proportion.
+    p.x = max(0., p.x - (1. - morph.x));
     // The hoist stays sewn to the pole. A short ripple travels along
     // the slower fold and grows towards the free edge. Both rewind.
     float x = p.x;

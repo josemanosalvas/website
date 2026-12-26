@@ -469,11 +469,17 @@ test('the Swiss flag stays fully open for 310 ms and slides away without stretch
   }
 });
 
-test('the unfurled Ecuadorian flag is 3:2 in both themes', () => {
-  for (const night of [false, true]) for (const ms of [800, 870, 1100, 1165]) {
+test('the Ecuadorian flag waits for the a to land and keeps its proportions as it rolls up', () => {
+  for (const night of [false, true]) for (const ms of [520, 625, 710, 800, 870, 1100, 1165, 1240]) {
     const { objects } = sample(ms, 3, null, null, night);
     const flag = objects.find(o => o.material === materials.cloth);
+    if (ms <= 625) {
+      assert.equal(flag, undefined);
+      continue;
+    }
     assert.equal(flag.swiss, false);
+    if (ms < 800 || ms > 1165) assert.ok(flag.opening > 0 && flag.opening < 1);
+    else assert.equal(flag.opening, 1);
     assert.ok(Math.abs(flag.size[0] / flag.size[1] - 1.5) < 1e-8);
   }
 });
@@ -484,15 +490,44 @@ test('the CFF dial opens inside the o before the rest of Hola moves', () => {
     const start = at(55);
     assert.deepEqual(start.pose.ink, [0, 0, true, 0]);
     assert.equal(start.objects[0].opening, 1);
-    const { pose, objects, hands } = at(420);
+    const { pose, objects } = at(300);
     assert.deepEqual(pose.ink, [0, null, true, 0]);
     assert.deepEqual(objects.map(o => o.name), ['dial']);
     const [dial] = objects;
     assert.deepEqual(dial.position, [centres[1], .399, 0]);
     assert.equal(dial.opening, 0);
     assert.ok(Math.abs(.386 * dial.size[0] - .39) < 1e-12);
-    assert.deepEqual(hands, [15.5 / 12 * Math.PI * 2, Math.PI, 45 / 58 * Math.PI * 2]);
+    assert.deepEqual(at(420).hands, [15.5 / 12 * Math.PI * 2, Math.PI, 45 / 58 * Math.PI * 2]);
   }
+});
+
+test('the typographic cuts leave at least three frames at 60 Hz between changes', () => {
+  for (const [take, sequence] of [[0, ['H', 'code', 0, 1, 'é', 2]], [1, [2, 'H']], [3, ['H', 0, 1, 2]]]) {
+    const last = [], seen = [];
+    let previous = -Infinity;
+    for (let ms = 0; ms <= 1200; ms++) {
+      const { pose } = sample(ms, take);
+      for (const slot of [0, 1, 3]) {
+        const glyph = pose.cuts.find(c => c.slot === slot)?.glyph;
+        if (glyph === last[slot]) continue;
+        assert.ok(ms - previous >= 50, `take ${take} changed at ${previous} and ${ms} ms`);
+        if (glyph !== undefined) seen.push(glyph);
+        last[slot] = glyph;
+        previous = ms;
+      }
+    }
+    assert.deepEqual(seen, sequence);
+  }
+});
+
+test('the second Salü starts during the wind and saves the ü until the dial has turned', () => {
+  const names = ms => sample(ms, 2).objects.map(o => o.name);
+  assert.ok(names(360).includes('S'));
+  assert.ok(names(520).includes('disc'));
+  assert.ok(names(680).includes('dial'));
+  assert.ok(names(760).includes('a'));
+  assert.ok(!names(760).includes('u'));
+  assert.ok(names(870).includes('u'));
 });
 
 test('the clock and steel a meet edge-on and keep turning at the same speed', () => {
