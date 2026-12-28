@@ -126,9 +126,10 @@ The 3D letter and the SVG share [the same strokes](src/geometry.json).
 The outline should stay still as [the SVG takes over](src/play.js).
 
 Open `device.html` on the target device to measure dragging or brushing.
-The worker requests a low-power WebGPU device during startup. Engine
-starts in WebGL and builds its WebGPU pipelines when the brush settles.
-A cold driver can still delay input during the opening pause.
+The greeting uses WebGL. The worker requests WebGPU once Letters settles.
+If you go straight to Engine, it waits for one second of stillness.
+Engine switches renderers between strokes. A cold driver can still
+delay input while the device opens.
 Append `?gl` to force WebGL. The test fixes the drawing width at startup.
 Reload after resizing. At 120 Hz each frame has 8.33 ms.
 

@@ -480,7 +480,12 @@ export function allowDeviceLoss(software) {
         get() { return this.architecture !== 'swiftshader'; },
       });
     }
-    let device, compute, opened;
+    let device, compute, opened, requests = 0;
+    const discover = GPU.prototype.requestAdapter;
+    GPU.prototype.requestAdapter = function (...args) {
+      requests++;
+      return discover.apply(this, args);
+    };
     const ready = new Promise(resolve => { opened = resolve; });
     // Advance only the idle deadline. The actual WebGL and WebGPU targets
     // must shrink, and the next brush stroke must recreate them.
@@ -516,6 +521,11 @@ export function allowDeviceLoss(software) {
       return device;
     };
     self.addEventListener('message', e => {
+      if (e.data === 'requests') {
+        e.stopImmediatePropagation();
+        e.ports[0].postMessage(requests);
+        return;
+      }
       if (e.data === 'warm') {
         e.stopImmediatePropagation();
         ready.then(() => e.ports[0].postMessage(!compute));
@@ -565,7 +575,7 @@ export function allowDeviceLoss(software) {
 }
 
 // A working WebGL fallback would mask a broken compute shader in the regular suite.
-export async function checkGPU() {
+export async function checkGPU(direct) {
   const $ = s => document.querySelector(s);
   let now = 0;
   async function frame(ms = 16) {
@@ -584,12 +594,42 @@ export async function checkGPU() {
   await __clock.rendered();
   await document.fonts.ready;
   await __clock.painted();
+  async function checkRequests(count, phase) {
+    const n = await Promise.race([window.probeWorker('requests'), __clock.wait(3000)]);
+    if (n == null) throw Error('Expected WebGPU, got no reply from the worker');
+    if (n !== count) throw Error('WebGPU requests ' + phase + ': expected ' + count + ', got ' + n);
+  }
+  if (!direct) {
+    for (const ms of [361, 5000, 481, 5000]) await frame(ms);
+    await __clock.wait(700);
+    if (!canvas.hidden) throw Error('Greeting did not settle');
+    await checkRequests(0, 'after autoplay');
+  }
   $('.explore').click();
+  if (!direct) {
+    await frame();
+    await checkRequests(0, 'during the Letters reveal');
+    await frame(650);
+    const warm = await Promise.race([window.probeWorker('warm'), __clock.wait(5000)]);
+    if (warm == null) throw Error('Expected WebGPU, got no device in Letters');
+    if (!warm) throw Error('Letters allocated the Engine surface');
+  }
   $('[data-view=engine]').click();
+  if (direct) {
+    await frame();
+    await frame();
+    $('.switch').click();
+    // Hold the return animation so only the leave message can cancel discovery.
+    await __clock.wait(1100);
+    await checkRequests(0, 'after leaving early');
+    await frame();
+    await frame(400);
+    $('.explore').click();
+    $('[data-view=engine]').click();
+  }
   const renderer = () => $('.metrics div:nth-child(3) dd').textContent;
   const area = $('.stage');
-  // The device opens independently of the brush. Start another stroke
-  // while the pipelines compile and wait for rest before switching.
+  // A second stroke should cancel a cold start or defer an in-progress handoff.
   for (let stroke = 0; stroke < 2; stroke++) {
     for (let i = 0; i < 16; i++) {
       const box = area.getBoundingClientRect();
@@ -601,9 +641,8 @@ export async function checkGPU() {
       if (renderer() !== 'WebGL 2') throw Error('Changed renderer during stroke ' + (stroke + 1));
       await __clock.wait(16);
     }
-    if (!stroke && !await Promise.race([window.probeWorker('warm'), __clock.wait(5000)])) {
-      throw Error('Expected WebGPU device without a drawing surface during the first stroke');
-    }
+    if (direct && stroke) await __clock.wait(1100);
+    await checkRequests(direct ? 0 : 1, 'during the brush stroke');
     area.dispatchEvent(new PointerEvent('pointerleave'));
     await frame(1000);
   }
@@ -612,6 +651,7 @@ export async function checkGPU() {
     await frame();
   }
   if (renderer() !== 'WebGPU') throw Error('Expected WebGPU, got ' + renderer());
+  await checkRequests(1, 'after the handoff');
   await frame();
   const before = snapshot();
   if (!before.some(v => v)) throw Error('Empty WebGPU image');

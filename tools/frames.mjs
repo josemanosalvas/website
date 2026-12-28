@@ -500,15 +500,18 @@ async function checkPage(chrome, { profile, webgpu, swiftshader, page = join(rep
   try {
     if (webgpu || swiftshader) {
       const { checkGPU, allowDeviceLoss } = await import('./interactions.mjs');
-      const tab = await openTab(chrome, url, { ...inMotion[0], setup: `(${allowDeviceLoss})(${!!swiftshader})` });
-      const difference = await tab.run(checkGPU).catch(error => {
-        if (webgpu && process.platform === 'linux' && error.message.includes('Expected WebGPU')) {
-          throw Error(error.message + '\nTry --chrome /path/to/chrome-headless-shell as described in README.md.');
-        }
-        throw error;
-      });
-      if (tab.problems.size) throw new Error([...tab.problems].join('\n'));
-      console.log('WebGPU brush, keyboard, idle and device loss passed. Mean colour difference ' + difference + '/255.');
+      for (const direct of [false, true]) {
+        const tab = await openTab(chrome, url, { ...inMotion[0], setup: `(${allowDeviceLoss})(${!!swiftshader})` });
+        const difference = await tab.run(checkGPU, direct).catch(error => {
+          if (webgpu && process.platform === 'linux' && error.message.includes('Expected WebGPU, got')) {
+            throw Error(error.message + '\nTry --chrome /path/to/chrome-headless-shell as described in README.md.');
+          }
+          throw error;
+        });
+        if (tab.problems.size) throw new Error([...tab.problems].join('\n'));
+        console.log('WebGPU ' + (direct ? 'direct' : 'via Letters') + ' passed. Mean colour difference ' + difference + '/255.');
+        await tab.close();
+      }
       return;
     }
     if (profile) {

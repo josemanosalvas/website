@@ -11,7 +11,7 @@ from string import ascii_letters
 PRIVATE = """
     active play pointer engine study reveal winding zoom wind strands specimen
     slot clock direction glyph ink sparks faces points triangles simd
-    prepare discard lift pressure speed held moved seconds mode
+    idle queued meter prepare discard lift pressure speed held moved seconds mode
     shortcuts announce lineCount strength rotation paint day
     begin fit lines pixels sample upload releaseLater
     schedule settle display enter step down move up

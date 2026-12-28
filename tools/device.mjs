@@ -101,8 +101,13 @@ export async function measure(paced, greeting = false) {
   } else {
     $('[data-view=engine]').click();
     $('.passes button').click();
-    // Give the idle handoff a chance to finish before continuous input.
+    // Continuous input would keep a cold visit on WebGL. Bound the wait for fallback devices.
+    const backend = $('.metrics div:nth-child(3) dd');
+    const deadline = performance.now() + 3000;
     await wait(650);
+    if (navigator.gpu && !new URLSearchParams(location.search).has('gl')) {
+      while (backend.textContent !== 'WebGPU' && performance.now() < deadline) await wait(50);
+    }
   }
   const box = stage.getBoundingClientRect();
   let stroke;

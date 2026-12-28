@@ -64,13 +64,13 @@ export function work() {
       gpu = null;
       postMessage('refresh');
     }
-    // The greeting's opening pause overlaps device discovery, even on a cold driver.
-    const available = openDevice().catch(() => {});
+    // Device discovery can block WebGL. Greeting-only visits never need it.
+    let available, upgrade;
     async function upgradeWool() {
       const mesh = wool;
       wool = null;
       try {
-        const device = await woolDevice(await available, async () =>
+        const device = await woolDevice(await (available ??= openDevice()), async () =>
           [mesh.o ?? models.o(width), mesh.fibres ?? await thread()], fallback);
         if (gpu === null) device?.close();
         else if (device) {
@@ -83,8 +83,10 @@ export function work() {
     }
     canvas.addEventListener('webglcontextlost', () => postMessage(null));
     onmessage = ({ data }) => {
-      // The pipelines and buffers stay warm for the next visit to Engine.
-      if (wool && (!data.engine || data.mode === 2)) wool = undefined;
+      if (wool) {
+        clearTimeout(upgrade);
+        if (!data.engine || data.mode === 2) wool = undefined;
+      }
       // The page still expects one reply for the cancelled frame.
       if (data === 'leave') {
         if (retry) {
@@ -123,7 +125,8 @@ export function work() {
         } else if (wool !== null && navigator.gpu) {
           // Retain the first upload only until the handoff.
           wool ??= {};
-          if (data.idle && data.reveal === 1) upgradeWool();
+          // A direct visit skips Letters. Wait for a full second of stillness.
+          if (data.idle) upgrade = setTimeout(upgradeWool, available ? 0 : 1000);
         }
       }
       if (!image) {
@@ -132,6 +135,7 @@ export function work() {
         image = canvas.transferToImageBitmap();
       }
       postMessage({ image, pose }, [image]);
+      if (data.study && data.idle) available ??= openDevice().catch(() => {});
       // Asking can delay this image by a refresh. A healthy GPU is only asked once per gesture,
       // as a slow one keeps every frame after the first late.
       if (late) queued = (pose.stats?.backend === 'WebGPU' ? gpu : stage).queued();
