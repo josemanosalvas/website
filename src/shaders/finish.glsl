@@ -26,8 +26,8 @@ float band(float x, float low, float high, float blur) {
 vec3 studio(vec3 ray) {
   float x = ray.x, y = ray.y + .21 * x + .085 * sin(5. * x + world.y * 4.) - world.y * .11;
   y += .06 * sin(world.y * 7. + 4. * ray.z);
-  float floor = smoothstep(-.72, -.15, y);
-  vec3 c = mix(vec3(.98, .96, .91), vec3(.21, .22, .25), floor);
+  float floorLight = smoothstep(-.72, -.15, y);
+  vec3 c = mix(vec3(.98, .96, .91), vec3(.21, .22, .25), floorLight);
   c = mix(c, vec3(.075, .076, .08), smoothstep(-.23, -.05, y));
   c = mix(c, vec3(.68, .74, .82), smoothstep(.02, .75, y));
   c = mix(c, vec3(.98), band(y, .33, .58, .08));
@@ -194,13 +194,18 @@ vec3 pen(vec3 N, vec3 c) {
   return c;
 }
 
-// The watch hands give way to daylight and the position of the sun.
+// The watch hands give way to the hour and the position of the sun or moon.
 vec3 andean(vec3 N, vec3 ray) {
   float noon = sin(3.14159 * hands.x), x = local.x, y = local.y;
   float day = smoothstep(0., .82, noon);
+  // Night runs from 1 to 2. andes.js repeats .44 and where the sun waits below the range.
+  float hour = min(hands.x, 2. - hands.x), dark = band(hands.x, 1.06, 1.94, .06);
+  bool moon = abs(hands.x - 1.5) < .44;
+  vec2 sol = moon ? vec2(sign(1.5 - hands.x) * 1.025, .32) : hands.yz;
   vec3 brass = vec3(1., .67, .21) * (.25 + .91 * steel() + .23 * N.y);
   if (morph.x == 1.) {
     vec3 gold = mix(vec3(1.25, .30, .05), vec3(1.12, .81, .04), day);
+    if (moon) gold = vec3(.82, .88, 1.) * (1. - .11 * smoothstep(.5, 1.3, sin(5. * N.x + 3. * N.y) + sin(6. * N.y - 2. * N.x + 2.)));
     vec3 sun = gold * (.92 + .17 * N.y - .14 * N.x) + .11 * room;
     sun += .52 * light(ray, vec3(-.36, .7, .65), 14.);
     return mix(brass, sun, smoothstep(.17, .52, N.z));
@@ -208,14 +213,25 @@ vec3 andean(vec3 N, vec3 ray) {
   vec3 c;
   float aa = clamp(fwidth(y), .001, .012);
   if (morph.x == 0.) {
-    vec3 horizon = mix(vec3(1., .53, .33), vec3(1., .29, .09), hands.x);
-    vec3 zenith = mix(vec3(.09, .14, .44), vec3(.18, .04, .22), hands.x);
+    vec3 horizon = mix(vec3(1., .53, .33), vec3(1., .29, .09), hour);
+    vec3 zenith = mix(vec3(.09, .14, .44), vec3(.18, .04, .22), hour);
     float height = smoothstep(.51, 1.25, y + .052 * x * x);
     c = mix(mix(horizon, zenith, height), mix(vec3(1., .91, .60), vec3(.01, .19, .65), height), day);
     c += vec3(0., .22, .31) * day * sin(height * 3.14);
-    vec2 d = local.xy - hands.yz;
+    vec2 d = local.xy - sol;
     float rays = cos(24. * atan(d.y, d.x));
     c += vec3(1., .68, .15) * exp(-9. * dot(d, d)) * (.54 + .064 * rays);
+    if (dark > 0.) {
+      // Stars come out with the dark. The moon lays a pale halo over them.
+      vec2 cell = 34. * local.xy;
+      float star = fract(sin(dot(floor(cell), vec2(12.99, 78.23))) * 43758.5);
+      vec3 deep = mix(vec3(.10, .19, .46), vec3(.012, .028, .13), height);
+      deep += dark * height * smoothstep(.88, 1., star) *
+        (1. - smoothstep(0., .22, length(fract(cell) - .3 - .4 * fract(star * vec2(7., 13.)))));
+      d = local.xy - hands.yz;
+      if (moon) deep += vec3(.22, .31, .52) * exp(-9. * dot(d, d));
+      c = mix(c, deep, dark);
+    }
     float edge = 1. - length(vec2(x / 1.35, (y - .51) / .725));
     c *= .65 + .35 * smoothstep(0., .17, edge);
     c = mix(c, brass, .7 * band(edge, .034, .041, aa));
@@ -235,14 +251,14 @@ vec3 andean(vec3 N, vec3 ray) {
     c = mix(vec3(.005, .17, .32), vec3(.04, .58, .52), fold);
     float hill = .305 + .145 * abs(x) + .05 * cos(8. * x);
     c = mix(c, vec3(.005, .25, .20) * (.57 + fold), smoothstep(-aa, aa, hill - y));
-    float wing = x - (.78 - .24 * (2. * hands.x - 1.));
+    float wing = x - (.78 - .24 * (2. * hour - 1.));
     c *= 1. - .48 * exp(-32. * wing * wing - 560. * pow(abs(y - .45 - .26 * abs(wing)), 2.));
   } else {
     // A wider channel in each bend, with the sky reflected between the banks.
     float depth = max(0., .342 - y);
     float bend = .13 + (.025 + .74 * depth) * sin(29. * depth);
     float bank = abs(x - bend) - .015 - .53 * depth;
-    float glint = sin(326. * y + 1.5 * sin(31. * x + hands.x * 9.));
+    float glint = sin(326. * y + 1.5 * sin(31. * x + hour * 9.));
     vec3 water = mix(vec3(.018, .32, .76), vec3(.14, .87, .98), 1. - smoothstep(.01, .32, depth));
     water += vec3(.91, .81, .54) * smoothstep(.55, 1., glint) * exp(-124. * pow(abs(x - .29 * hands.y), 2.));
     float field = y + .024 * cos(12. * x) + .065 * sin(5. * x) - .072 * x * x;
@@ -252,9 +268,12 @@ vec3 andean(vec3 N, vec3 ray) {
     c = mix(c, vec3(1., .856, .51), .8 * band(bank, -.01, .006, aa));
   }
   if (morph.x > 0.) {
-    float glow = exp(-1.6 * abs(x - hands.y));
-    vec3 warm = mix(vec3(.94, .39, .42), vec3(.91, .31, .038), hands.x);
+    float glow = exp(-1.6 * abs(x - sol.x));
+    vec3 warm = mix(vec3(.94, .39, .42), vec3(.91, .31, .038), hour), paint = c;
     c = mix(c * vec3(.53, .43, .66) + warm * glow * (.4 + .54 * y), c, day);
+    // Moonlight is strongest below the moon and climbs with it.
+    if (dark > 0.) c = mix(c, paint * (vec3(.13, .21, .46) + vec3(.30, .36, .38) *
+      (moon ? exp(-1.6 * abs(x - hands.y)) * smoothstep(.32, .8, hands.z) : 0.)), dark);
   }
   // A narrow strip of light bends across the convex varnish as the plates tilt.
   float strip = x + .43 * y + .82 * ray.x + .12 * sin(4. * y);

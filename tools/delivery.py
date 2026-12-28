@@ -2,8 +2,10 @@
 """Exercise the upload ZIP over HTTP, locally or on josemanosalvas.ch."""
 
 import argparse
+import re
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -33,7 +35,7 @@ def apache(folder):
     names = "mpm_event unixd log_config authz_core mime dir filter deflate rewrite env headers setenvif"
     load = [f'LoadModule {name}_module "{modules}/mod_{name}.so"' for name in names.split()
             if (modules / f"mod_{name}.so").exists()]
-    (folder / "mime.types").write_text("text/html html\ntext/plain txt\napplication/gzip gz\n")
+    (folder / "mime.types").write_text("text/html html\ntext/plain txt\nimage/png png\napplication/gzip gz\n")
     config = folder / "httpd.conf"
     config.write_text("\n".join(load) + f"""
 ServerRoot "{folder}"
@@ -132,7 +134,10 @@ def check(connect, files, local=None):
     page(BROWSER, "br", "/?v=1")
     request("identity;q=0, br;q=0, gzip;q=0", status=406)
     assert request("identity", "/OFL.txt")[1] == files["OFL.txt"]
-    print("Brotli, gzip, plain HTML, caching, language, preferences and licence passed.")
+    response, image = request(BROWSER, "/social.png")
+    assert response.headers.get_content_type() == "image/png" and image == files["social.png"]
+    assert image[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II", image[16:24]) == (1200, 630)
+    print("Brotli, gzip, plain HTML, caching, language, preferences, licence and social image passed.")
 
     if local:
         for suffix, expected in [("br", "gzip"), ("gz", "identity")]:
@@ -176,10 +181,14 @@ def main():
     parser.add_argument("--live", action="store_true", help="check the public site instead of local Apache")
     args = parser.parse_args()
     with ZipFile(args.package) as archive:
-        assert sorted(archive.namelist()) == sorted([*VARIANTS.values(), "OFL.txt", ".htaccess"])
+        assert sorted(archive.namelist()) == sorted([*VARIANTS.values(), "OFL.txt", "social.png", ".htaccess"])
         files = {name: archive.read(name) for name in archive.namelist()}
-    for name in ["index.html", "OFL.txt"]:
+    for name in ["index.html", "OFL.txt", "social.png"]:
         assert files[name] == (ROOT / name).read_bytes(), name
+    page = files["index.html"].decode()
+    assert f"https://{HOST}/social.png" in page
+    label = re.search(r"Page · (\d+(?:\.\d)?) KiB Brotli", page)[1]
+    assert float(label) == round(len(files["index.html.br"]) / 1024, int("." in label))
     assert files[".htaccess"] == (ROOT / "tools/infomaniak.htaccess").read_bytes()
     if args.live:
         check(lambda: HTTPSConnection(HOST, timeout=15), files)

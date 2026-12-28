@@ -327,7 +327,16 @@ def build(outlines=False):
     page = minify_html.minify(page, minify_css=True)
     built = page.encode()
     if not outlines:
-        built = order_fonts(built)
+        # The label changes its own size. Use whole KiB if tenths keep rounding up and down.
+        size = len(brotli.compress(built, mode=brotli.MODE_TEXT, quality=11))
+        for digits in (1, 1, 0, 0):
+            label = f"{size / 1024:.{digits}f}"
+            size, packed = order_fonts(built.replace(b"PAGE_KIB", label.encode()))
+            if float(label) == round(size / 1024, digits):
+                built = packed
+                break
+        else:
+            stop("The page size in Engine does not match the Brotli file")
     fetched, styles = [], []
 
     class Fetches(HTMLParser):
@@ -376,7 +385,7 @@ def order_fonts(page):
     best = min(candidates(), default=None)
     if not best:
         stop("The greeting and footer no longer fit in the first 16 KiB of Brotli")
-    return best[1]
+    return best
 
 
 def compress(built):
@@ -399,6 +408,7 @@ def release(folder, built, br):
         stop("compressed response did not round-trip")
     files = {
         "index.html": built,
+        "social.png": (ROOT / "social.png").read_bytes(),
         "OFL.txt": (ROOT / "OFL.txt").read_bytes(),
         "index.html.br": br,
         "index.html.gz": gz,
@@ -411,7 +421,7 @@ def release(folder, built, br):
     with ZipFile(archive, "x") as package:
         for name, data in files.items():
             (folder / name).write_bytes(data)
-            method = ZIP_STORED if name.endswith((".br", ".gz")) else ZIP_DEFLATED
+            method = ZIP_STORED if name.endswith((".br", ".gz", ".png")) else ZIP_DEFLATED
             package.write(folder / name, name, compress_type=method, compresslevel=9)
     print(f"Verified Brotli {len(br):,} B and gzip {len(gz):,} B in {folder} and {archive}")
 

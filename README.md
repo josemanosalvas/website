@@ -21,6 +21,11 @@ work in all four views.
 
 Tap the footer clock to open **Bern**. In light mode, hold the *o* in
 **Hola** to open **Ecuador**. In dark mode, the *o* becomes a gyroscope.
+Hold the woolly *a* in **Salü** to open **Engine**.
+
+**Ecuador** follows mainland time until you move the slider or drag the
+landscape. Reopen it to return to local time. The sun rises at 06:00
+and sets at 18:00 in this scene.
 
 </details>
 
@@ -41,7 +46,8 @@ Commit `index.html` with the source. `--check` catches stale HTML and
 untracked files in `src/` and `tools/`.
 
 Aim for 50 KiB with Brotli. The build stops above 64 KiB or if the
-greeting and footer don't fit in the first 16 KiB.
+greeting and footer don't fit in the first 16 KiB. **Engine** shows the
+Brotli size of the page. Only link previews need `social.png`.
 
 <details>
 <summary>Rebuild the wireframe code</summary>
@@ -155,7 +161,7 @@ zip="$out/homepage.zip"
 </details>
 
 1. Extract the ZIP. In Infomaniak Web FTP, show hidden files.
-2. Upload `index.html`, `index.html.br`, `index.html.gz`, and `OFL.txt` to the web root together.
+2. Upload `index.html`, `index.html.br`, `index.html.gz`, `social.png`, and `OFL.txt` to the web root together.
 3. Keep any existing host rules. Upload `.htaccess` last.
 
 Check the live site against the same ZIP.

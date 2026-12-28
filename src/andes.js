@@ -1,5 +1,5 @@
 import { ease } from './motion.js';
-import { centres, ground, playWord } from './play.js';
+import { centres, foldWord, ground } from './play.js';
 import material from './materials.json' with { type: 'json' };
 
 const { abs, cos, sin, PI, min, max } = Math;
@@ -43,8 +43,14 @@ export function andes(stage, { andes, day = .5, from, pointer, ink, held }) {
   const { draw } = stage;
   const span = (a, b) => ease(andes, a, b);
   const sun = span(.08, .36), rise = span(.25, .82), open = span(.36, .92);
-  const t = day * 2 - 1, noon = Math.sqrt(cos(PI * .5 * t));
-  const sx = .11 * (1 - t * t) + 1.025 * t, sy = .58 + .48 * noon + .10 * max(0, -t) * noon;
+  // Night runs from 1 to 2. finish.glsl repeats .44 and the hidden sun’s position.
+  day %= 2;
+  const dark = day > 1, t = (dark ? 2 - day : day) * 2 - 1;
+  const high = (day - 1.5) / .44, moon = dark && abs(high) <= 1;
+  const dip = moon ? 1 : dark ? (.5 - abs(day - 1.5)) / .06 : 0;
+  const arc = moon ? high : dark ? Math.sign(t) : t, noon = Math.sqrt(cos(PI * .5 * arc));
+  const sx = .11 * (1 - arc * arc) + 1.025 * arc;
+  const sy = dark ? .58 - .26 * dip + .66 * moon * noon : .58 + .48 * noon + .10 * max(0, -t) * noon;
   const bird = .78 - .24 * t;
   const light = [day, sx, sy];
   let base = .399, pose, rays = sun;
@@ -52,36 +58,15 @@ export function andes(stage, { andes, day = .5, from, pointer, ink, held }) {
     stage.begin(0, 440, pointer, ink, light);
     pose = { ink: [null, null, null, null], cuts: [], sparks: [] };
   } else {
-    // Start from the actual lifted letter, even if the hand stopped mid-press.
-    const play = held?.play ?? centres.map(x => ({
-      lift: span(.04 * abs(x), .22), pressure: 0, speed: 0,
-    }));
-    pose = playWord({
-      begin(wind, ms, hand, color, clock, bend) {
-        stage.begin(wind, ms, hand, color, light, bend);
-      },
-      draw(name, finish, swiss, at, size, angle, ...rest) {
-        const [x, y, z] = at;
-        if (x === centres[1] && finish !== material.shadow) base = y;
-        if (finish === material.gold) rays = span(.19, .36);
-        const out = span(.17 + .08 * abs(x), .50 + .08 * abs(x));
-        if (!out) return draw(name, finish, swiss, at, size, angle, ...rest);
-        const k = 1 - out;
-        if (!k) return;
-        const side = x < 0 ? 1 : -1;
-        if (finish === material.shadow) return draw(name, finish, false,
-          [x * k, y, z], [size[0] * k, size[1], 1], angle, 1 - k * (1 - rest[0]), rest[1]);
-        draw(name, finish, swiss, [k * x, .54 + k * (y - .54) + .09 * sin(PI * out), k * z - .58 * out],
-          size.map(n => n * k), [angle[0], angle[1] + side * 2.45 * out, angle[2]], ...rest);
-      },
-    }, held ?? { play, from, pointer, ink });
+    ({ pose, base, rays } = foldWord(stage, { held, from, pointer, ink }, andes, light));
   }
   if (!sun) return pose;
+  rays *= (1 - dip) ** 2;
 
   const cx = centres[1] * (1 - rise) + sx * rise;
   const cy = base + (sy - base) * rise + .035 * sin(PI * rise);
   const cz = .25 - .5 * rise;
-  const scale = sun * (2.5 - 1.02 * rise);
+  const scale = sun * (2.5 - (1.02 + .37 * dip) * rise);
   draw('dot', material.andes, false, [cx, cy, cz], [scale, scale, scale * .52], [0, 0, 0], 0, 1);
   for (let i = 0; rays && i < 12; i++) {
     const a = PI * i / 6 + .54 * (1 - rise) + t;

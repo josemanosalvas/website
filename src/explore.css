@@ -1,5 +1,5 @@
 .explore { position: absolute; inset: -6px; min-width: 44px; min-height: 44px; border-radius: .4rem; }
-.mark:has(.explore:is(:hover, :focus-visible, [aria-expanded=true])) circle { fill: #eb3425; }
+.mark:has(.explore:is(:hover, :focus-visible, [aria-expanded=true])) ellipse { fill: #eb3425; }
 .explore::after {
   content: attr(aria-label);
   position: absolute;
@@ -147,6 +147,8 @@ main:has(.instrument:not([hidden])) .stage { touch-action: pinch-zoom; }
 }
 .instrument { position: relative; width: var(--width); }
 .passes { gap: .65rem; }
+.instrument[hidden] ~ .weight { display: none; }
+.weight { color: var(--soft); font-size: .8125rem; margin-top: .25rem; }
 .metrics {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -193,7 +195,8 @@ main:has(.instrument:not([hidden])) .stage { touch-action: pinch-zoom; }
   .caption { margin-top: .35rem; }
 }
 @media (max-height: 510px) and (orientation: landscape) {
-  .exploring:has(.instrument:not([hidden])) { grid-template-rows: auto auto auto; }
+  .exploring:has(.instrument:not([hidden])) { position: relative; grid-template-rows: auto auto auto; }
+  .weight { position: absolute; bottom: 0; left: 0; width: var(--width); }
   .instrument, .metrics { width: 100%; }
   .metrics { margin-top: .2rem; }
   .exploring :is(.views,.passes) button { padding-inline: .36rem; font-size: .8125rem; height: 36px; }
@@ -206,6 +209,6 @@ main:has(.instrument:not([hidden])) .stage { touch-action: pinch-zoom; }
   .exploring { padding-top: 4px; }
   main:has(.instrument:not([hidden])) .stage { --width: min(98vw, max(11rem, 200svh - 52rem)); }
 }
-@media (max-height: 365px), (max-height: 640px) and (orientation: portrait) {
+@media (max-height: 640px) and (orientation: portrait), (max-height: 565px) and (height > 510px), (max-height: 365px) {
   .instrument:not([hidden]) + .caption { display: none; }
 }

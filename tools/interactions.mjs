@@ -72,6 +72,10 @@ export async function checkInteraction(moving, webgl) {
     await tick(30001);
     check(canvas.width === 1 && canvas.height === 1, 'Idle greeting retained its full-size bitmap');
 
+    const send = (type, dx = 0) => area.dispatchEvent(new PointerEvent(type, {
+      isPrimary: true, pointerType: 'touch', pointerId: 1, button: 0,
+      clientX: rect.left + rect.width * .465 + dx, clientY: rect.top + rect.height * .55,
+    }));
     // Exercise all four transitions so the subsequent flag checks start
     // at the first clock again.
     for (let pair = 0; pair < 2; pair++) {
@@ -81,6 +85,23 @@ export async function checkInteraction(moving, webgl) {
       await tick(16);
       await tick(3000);
       check(canvas.hidden && $('.spoken').textContent === 'Salü', 'Click during hover did not change words');
+      if (!pair) {
+        send('pointerdown');
+        await tick(180);
+        await tick(300);
+        await tick(400);
+        send('pointerup');
+        await tick(280);
+        check(!$('.instrument').hidden && !canvas.hidden && __clock.scheduled(), 'Holding the wool did not open Engine');
+        await tick();
+        check(/KiB Brotli/.test($('.weight').innerText), 'Missing compressed page size');
+        press(button, 'Escape');
+        await tick(16);
+        await tick(160);
+        check(!canvas.hidden && __clock.scheduled(), 'Wool snapped back to the greeting');
+        await tick();
+        check(canvas.hidden && $('.spoken').textContent === 'Salü', 'Wool did not return home');
+      }
       await hover(.12);
       mouse('pointerdown', .12);
       mouse('pointermove', .47);
@@ -94,10 +115,6 @@ export async function checkInteraction(moving, webgl) {
     }
 
     // Moving away, cancelling or tapping must never trigger the long press.
-    const send = (type, dx = 0) => area.dispatchEvent(new PointerEvent(type, {
-      isPrimary: true, pointerType: 'touch', pointerId: 1, button: 0,
-      clientX: rect.left + rect.width * .465 + dx, clientY: rect.top + rect.height * .55,
-    }));
     for (const slide of [false, true]) {
       send('pointerdown');
       await tick(180);
@@ -129,6 +146,11 @@ export async function checkInteraction(moving, webgl) {
   await tick();
   check(canvas.hidden && !__clock.scheduled(), 'Late study frame replaced the greeting');
   mark.click();
+  await tick(16);
+  if (moving) {
+    await tick(250);
+    check(__clock.scheduled() && $('.seam').hidden, 'Letter did not lift before the cut');
+  }
   await tick();
   check(!canvas.hidden && stable(), 'Letter inspector did not fit');
   for (const key of document.querySelectorAll('.letters button')) {
@@ -220,17 +242,31 @@ export async function checkInteraction(moving, webgl) {
   await tick(16);
   await tick();
   const day = $('.daylight input');
+  const localMinute = () => 19 * 60 + Math.floor(now / 60000);
+  check(day.valueAsNumber === localMinute(), 'Wrong time in Ecuador on entry');
+  await tick(60000);
+  check(day.valueAsNumber === localMinute(), 'Ecuador did not follow the clock');
   press($('[data-view=andes]'), 'ArrowRight');
-  check(day.value === '55' && $('.notice').textContent === day.getAttribute('aria-valuetext'), 'Missing sunlight feedback');
+  check(day.valueAsNumber === localMinute() + 15 && $('.notice').textContent === day.getAttribute('aria-valuetext'), 'Missing sunlight feedback');
   await adjust(day, 0);
+  const midnight = pixels();
+  await tick(60000);
+  check(day.value === '0' && !__clock.scheduled(), 'Clock took over the manual time');
+  await adjust(day, 1440);
+  check(pixels().every((v, i) => midnight[i] === v), 'Midnight did not wrap');
+  await adjust(day, 720);
+  check(pixels().some((v, i) => Math.abs(midnight[i] - v) > 80), 'Night looks like noon');
+  await adjust(day, 360);
   const dawn = pixels();
-  await adjust(day, 100);
+  await adjust(day, 1080);
   const dusk = pixels();
   check(dawn[3] === 0 && dusk[3] === 0 && dusk[4 * 2450 + 3] > 240, 'Landscape silhouette lost');
   check(dusk.some((v, i) => Math.abs(dawn[i] - v) > 50), 'Sun did not move');
   check(stable(), 'Landscape outside viewport');
   await openEngine();
   check(count(0) > 0 && count(1) === count(0) + 8192, 'Stale Mesh stats on return from Ecuador');
+  $('[data-view=andes]').click();
+  check(day.valueAsNumber === localMinute(), 'Reopening Ecuador did not restore local time');
   $('[data-view=watch]').click();
   await tick(16);
   await tick();
@@ -489,6 +525,7 @@ export async function checkGPU() {
   // Leaving releases the surfaces. Coming back must draw the same wool.
   $('.switch').click();
   await frame();
+  await frame(400);
   if (!canvas.hidden) throw Error('Engine did not close');
   $('.explore').click();
   $('[data-view=engine]').click();
@@ -519,6 +556,7 @@ export async function checkGPU() {
 export async function checkEngineInput({ run, send }) {
   await run(async () => {
     document.querySelector('[data-view=engine]').click();
+    __clock.set(600);
     __clock.runFrame();
     await __clock.rendered();
     window.stroke = [];

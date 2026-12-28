@@ -1,4 +1,4 @@
-import { clamp, smooth, tau } from './motion.js';
+import { clamp, ease, smooth, tau } from './motion.js';
 import material from './materials.json' with { type: 'json' };
 
 export function wordPose(from) {
@@ -177,4 +177,35 @@ export function playWord(stage, { play, from, pointer, ink }) {
     }
   });
   return pose;
+}
+
+// Letters carries the capital to the centre while the other views fold it away.
+export function foldWord(stage, { held, from, pointer, ink }, amount, light, keepInitial) {
+  const { draw } = stage;
+  const span = (a, b) => ease(amount, a, b);
+  let base = .399, rays = span(.08, .36);
+  // Start from the actual lifted letter, even if the hand stopped mid-press.
+  const play = held?.play ?? centres.map((x, i) => ({
+    lift: keepInitial && !i ? 0 : span(.04 * Math.abs(x), .22), pressure: 0, speed: 0,
+  }));
+  const pose = playWord({
+    begin(wind, ms, hand, color, clock, bend) {
+      stage.begin(wind, ms, hand, color, light, bend);
+    },
+    draw(name, finish, swiss, at, size, angle, ...rest) {
+      const [x, y, z] = at;
+      if (x === centres[1] && finish !== material.shadow) base = y;
+      if (finish === material.gold) rays = span(.19, .36);
+      const out = span(.17 + .08 * Math.abs(x), .50 + .08 * Math.abs(x));
+      if (!out) return draw(name, finish, swiss, at, size, angle, ...rest);
+      const k = 1 - out;
+      if (!k) return;
+      const side = x < 0 ? 1 : -1;
+      if (finish === material.shadow) return draw(name, finish, false,
+        [x * k, y, z], [size[0] * k, size[1], 1], angle, 1 - k * (1 - rest[0]), rest[1]);
+      draw(name, finish, swiss, [k * x, .54 + k * (y - .54) + .09 * Math.sin(Math.PI * out), k * z - .58 * out],
+        size.map(n => n * k), [angle[0], angle[1] + side * 2.45 * out, angle[2]], ...rest);
+    },
+  }, held ?? { play, from, pointer, ink });
+  return { pose, base, rays };
 }

@@ -201,8 +201,8 @@ export function renderer(canvas, build, opening) {
         gl.deleteSync(sync);
       };
     },
-    begin(wind, ms, pointer, color, clock, bend = 0, glass, showNormals = false) {
-      gl.uniform1i(normals, showNormals);
+    begin(wind, ms, pointer, color, clock, bend = 0, glass) {
+      gl.uniform1i(normals, false);
       if (glass) gl.uniform3fv(lens, glass);
       else gl.uniform3f(lens, 0, 0, 0);
       if (clock) gl.uniform3fv(hands, clock);
@@ -214,6 +214,10 @@ export function renderer(canvas, build, opening) {
       gl.uniform1f(twist, bend);
       gl.uniform3fv(ink, color);
       gl.uniform3f(cursor, pointer.x, .61 - pointer.y * 1.52, pointer.active);
+    },
+    showNormals() {
+      end();
+      gl.uniform1i(normals, true);
     },
     clip(left, right) {
       end();

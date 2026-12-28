@@ -81,7 +81,7 @@ export function work() {
         since = now;
       }
       let image, pose;
-      if (data.engine && data.mode !== 2) {
+      if (data.engine && data.reveal === 1 && data.mode !== 2) {
         if (gpu) {
           try {
             image = gpu.draw(data);

@@ -23,16 +23,16 @@ export function start(source) {
   const state = { watch: 0, winding: 0, progress: 0, from: 0, take: 0, pointer: { x: 0, y: 0, active: 0 }, wind: 0 };
   const aim = { x: 0, y: 0, active: 0 };
   let width = 0, target = 0, shown = 0, drag;
-  let opening = 2, timer, invited = false;
+  let opening = 2, timer, invited = false, turn;
   let hovering = false, holdTimer;
   let holding = false, keySlot = -1, releaseTimer;
-  let watchSeen = false, landscapeTimer, sent;
+  let watchSeen = false, exhibitTimer, sent;
   let reduced = motionPreference.matches;
   let worker, ready = false, frame, last, pending, dirty = false;
 
   const exhibits = collection(state, { schedule, announce, prepare, shortcuts, aim, releaseLater });
   function prepare() {
-    // Closing Engine draws no further frame, so tell the worker to free its surfaces.
+    // Release the compute surfaces before the return trip on WebGL.
     if (state.engine) worker?.postMessage('leave');
     takeOver();
     resetPlay();
@@ -86,6 +86,14 @@ export function start(source) {
       if (!opening && (!invited || justSawDial) && ready && !reduced && !exhibits.active()) {
         hint.textContent = justSawDial ? 'Tap the Bern clock' : invitation;
         if (justSawDial) watchSeen = true;
+        // Animate the ellipse itself. A transform also changes how Chrome rasterizes nearby type.
+        if (!invited) turn = select('.signature ellipse').animate?.([
+          { cx: '9px', rx: '4.7px' },
+          { cx: '13px', rx: '.85px', fill: '#eb3425' },
+          { cx: '16px', rx: '4.7px', fill: '#eb3425' },
+          { cx: '12px', rx: '.85px', fill: '#eb3425' },
+          { cx: '9px', rx: '4.7px' },
+        ], { delay: 1200, duration: 1080, easing: 'ease-in-out' });
         invited = true;
         button.classList.add('invite');
       }
@@ -243,12 +251,14 @@ export function start(source) {
   }
   function takeOver() {
     opening = 0;
+    turn?.cancel();
     button.classList.remove('invite');
     clearTimeout(timer);
   }
   function lift(hover = false) {
     hovering = hover;
     holding = !hover;
+    turn?.cancel();
     invited = true;
     button.classList.remove('invite');
     if (!state.play) {
@@ -269,7 +279,7 @@ export function start(source) {
   }
   function clearHold() {
     clearTimeout(holdTimer);
-    clearTimeout(landscapeTimer);
+    clearTimeout(exhibitTimer);
   }
   function resetPlay() {
     hovering = false;
@@ -372,13 +382,12 @@ export function start(source) {
       point(e, area.getBoundingClientRect());
       holdTimer = setTimeout(() => {
         lift();
-        // Holding the sun still opens the landscape. Sliding always keeps
-        // the original letter interaction, even when it passes over the sun.
-        if (state.from || state.ink[0] > .5 || Math.abs(aim.x - centres[1]) > .36) return;
+        // Only a stationary hold opens the sun or wool. Sliding still plays the word.
+        if ((!state.from && state.ink[0] > .5) || Math.abs(aim.x - centres[1]) > .36) return;
         const start = aim.x, y = aim.y;
-        landscapeTimer = setTimeout(() => {
+        exhibitTimer = setTimeout(() => {
           if (!drag || !holding || Math.hypot(aim.x - start, aim.y - y) > .08) return;
-          const held = { play: state.play, pointer: { ...state.pointer }, from: 0, ink: state.ink };
+          const held = { play: state.play, pointer: { ...state.pointer }, from: state.from, ink: state.ink };
           if (area.hasPointerCapture(drag.id)) area.releasePointerCapture(drag.id);
           exhibits.enter(held);
         }, 680);
@@ -399,7 +408,7 @@ export function start(source) {
     if (reduced || !ready && drag) return;
     if (drag) {
       const dx = e.clientX - drag.x;
-      if (Math.abs(dx) > 6 || Math.abs(e.clientY - drag.y) > 8) clearTimeout(landscapeTimer);
+      if (Math.abs(dx) > 6 || Math.abs(e.clientY - drag.y) > 8) clearTimeout(exhibitTimer);
       // Either direction can start a change. Midway, right moves toward Salü and left toward Hola.
       if (!holding && !drag.direction && Math.abs(dx) > 6) {
         clearHold();

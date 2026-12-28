@@ -9,7 +9,7 @@ from string import ascii_letters
 # Both ends of the worker protocol ship in one bundle. Only shorten private
 # keys, never names used by the DOM, WebGPU, dynamic lookups or the Wasm ABI.
 PRIVATE = """
-    active play pointer engine study winding zoom wind strands specimen
+    active play pointer engine study reveal winding zoom wind strands specimen
     slot clock direction glyph ink sparks faces points triangles simd
     prepare discard lift pressure speed held moved seconds mode
     shortcuts announce lineCount strength rotation paint day

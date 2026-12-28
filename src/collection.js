@@ -14,13 +14,14 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
   const instrument = find('.instrument'), passes = find('.passes');
   const metrics = find('.metrics'), values = metrics.querySelectorAll('dd');
   const formatCount = new Intl.NumberFormat('en-US').format;
-  let keyboard = false;
+  let keyboard = false, live, shift;
+  const ecuador = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Guayaquil', timeStyle: 'short' });
   let elapsed = 0, readings = [], pipeline, recorded = 0;
   let view = null, focus, drag, autoOpen, winding = 0, watchTarget = 1;
-  Object.assign(state, { day: .5, andes: 0, split: .48, specimen: 0, study: false, zoom: 0, mode: 0, engine: false });
+  Object.assign(state, { day: .5, andes: 0, split: .48, specimen: 0, study: false, reveal: 0, zoom: 0, mode: 0, engine: false });
 
   const reduced = () => motionPreference.matches;
-  const active = () => Boolean(view || state.watch || state.andes);
+  const active = () => Boolean(view || state.watch || state.andes || state.study || state.engine);
   function select(group, index) {
     Array.from(group.children).forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
   }
@@ -44,17 +45,26 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
     split.setAttribute('aria-valuetext', split.value + '% mesh');
     schedule();
   }
-  function setDay(value) {
-    sun.value = Math.round(value * 100);
-    state.day = sun.valueAsNumber / 100;
-    sun.style.setProperty('--sun', sun.value + '%');
-    const light = ['Dawn', 'Morning', 'Noon', 'Afternoon', 'Dusk'][Math.round(state.day * 4)];
-    sun.setAttribute('aria-valuetext', light + ', ' + sun.value + '%');
+  function setDay(minutes, follow = false) {
+    live = follow;
+    sun.value = Math.round(minutes);
+    const m = sun.valueAsNumber;
+    // The landscape starts at dawn. The clock and slider start at midnight.
+    state.day = (m + 1080) % 1440 / 720;
+    sun.style.setProperty('--sun', m / 14.4 + '%');
+    const time = [Math.floor(m / 60), m % 60].map(n => String(n).padStart(2, '0')).join(':');
+    sun.setAttribute('aria-valuetext', time);
+    caption.textContent = 'Chimborazo · Ecuador · ' + time;
     schedule();
+  }
+  function localTime() {
+    const [h, m] = ecuador.format(Date.now()).split(':').map(Number);
+    const minutes = h * 60 + m;
+    if (!live || minutes !== sun.valueAsNumber) setDay(minutes, true);
   }
   split.onfocus = split.onblur = schedule;
   split.oninput = () => setSplit(split.valueAsNumber / 100);
-  sun.oninput = () => setDay(sun.valueAsNumber / 100);
+  sun.oninput = () => setDay(sun.valueAsNumber);
   function setWatch(position) {
     clearTimeout(autoOpen);
     autoOpen = undefined;
@@ -88,19 +98,26 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
   function open(next, origin, held) {
     if (view === next) return;
     if (!view && next) focus = origin;
-    // A tab change can race an unfinished frame. Discard it, and go straight
-    // to the next object without passing through the greeting.
+    const before = area.getBoundingClientRect();
+    shift?.cancel();
     prepare();
+    // Tabs go straight to the next object without passing through the greeting.
     if (view && (next === 'watch' || next === 'andes')) state[next] = 1;
     clearTimeout(autoOpen);
     autoOpen = drag = null;
     if (next && next !== 'watch') state.watch = 0;
     if (next && next !== 'andes') state.andes = 0;
+    if (next) {
+      state.held = held;
+      const study = next === 'study', engine = next === 'engine';
+      if (view) state.reveal = 1;
+      else if (study !== state.study || engine !== state.engine) state.reveal = 0;
+      state.engine = engine;
+      state.study = study;
+      if (study && !view && !state.reveal) state.specimen = state.from ? 4 : 0;
+    }
     view = next;
-    state.held = held;
-    state.engine = view === 'engine';
-    instrument.hidden = !state.engine;
-    state.study = view === 'study';
+    instrument.hidden = view !== 'engine';
     state.zoom = 0;
     const visible = Boolean(next);
     for (const el of [views, controls, find('.back')]) el.hidden = !visible;
@@ -113,31 +130,41 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
     mark.setAttribute('aria-expanded', String(visible));
     clock.setAttribute('aria-pressed', String(view === 'watch'));
     for (const key of views.children) key.setAttribute('aria-pressed', String(key.dataset.view === view));
-    letters.hidden = split.hidden = !state.study;
+    letters.hidden = split.hidden = view !== 'study';
     daylight.hidden = view !== 'andes';
     movement.hidden = view !== 'watch';
-    seam.hidden = true;
-    if (state.engine) {
+    if (visible || !state.study) seam.hidden = true;
+    if (view === 'engine') {
       // Reserve the space while the canvas still shows the previous view.
       metrics.style.visibility = 'hidden';
       setMode(0);
-    } else if (state.study) {
+    } else if (view === 'study') {
       chooseLetter(state.specimen);
       setSplit(state.split);
       caption.textContent = 'Drag across the letter';
     } else if (view === 'andes') {
-      setDay(state.day);
-      caption.textContent = 'Chimborazo · Ecuador';
+      live = false;
+      localTime();
     } else if (view === 'watch') {
       setWatch(reduced() ? 2 : 1);
       if (!reduced()) autoOpen = null;
+    }
+    // Let the canvas keep its place when the controls change the grid.
+    if (!reduced()) {
+      const after = area.getBoundingClientRect();
+      const dy = before.top - after.top + (before.height - after.height) / 2;
+      const dx = before.left - after.left + (before.width - after.width) / 2;
+      if (dx || dy || before.width !== after.width) shift = area.animate?.([
+        { transform: `translate(${dx}px,${dy}px) scale(${before.width / after.width})` },
+        { transform: 'none' },
+      ], { duration: 360, easing: 'ease-in-out' });
     }
     shortcuts();
     if (visible) {
       const current = views.querySelector('[aria-pressed=true]');
       if (origin && origin !== area) current.focus({ preventScroll: true });
       announce(state.engine ? 'Rendering engine. ' + modeHelp[0] :
-        view === 'andes' ? 'Ecuador. Move the sun over Chimborazo.' :
+        view === 'andes' ? 'Ecuador. Change the time at Chimborazo.' :
         state.study ? 'Up and down choose a letter. Left and right reveal its mesh.' : 'Bern watch. Left assembles, right opens. Up and down wind the gears.');
     } else {
       if (focus && focus !== area) focus.focus({ preventScroll: true });
@@ -179,12 +206,14 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
         announce(split.getAttribute('aria-valuetext'));
       }
     } else {
-      setDay(state.day + (horizontal || vertical) * .05);
+      setDay(sun.valueAsNumber + (horizontal || vertical) * 15);
       announce(sun.getAttribute('aria-valuetext'));
     }
   });
 
+  motionPreference.addEventListener('change', () => shift?.cancel());
   onTick(() => {
+    if (view === 'andes' && live) localTime();
     if (view !== 'watch' || reduced()) return;
     if (state.watch > 1 && !drag) winding -= toothStep;
     schedule();
@@ -194,6 +223,18 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
     return reduced() || Math.abs(delta) <= distance ? target : value + Math.sign(delta) * distance;
   }
   function step(dt, following) {
+    if (state.engine || state.study) {
+      state.reveal = approach(state.reveal, view ? 1 : 0, dt / (view ? 580 : 360));
+      if (!state.reveal) {
+        state.study = state.engine = false;
+        seam.hidden = true;
+        area.classList.remove('slicing');
+        shortcuts();
+        return false;
+      }
+      if (state.reveal < 1) return true;
+      state.held = null;
+    }
     if (state.engine) {
       // Let the fibre springs settle after the last movement of the brush.
       elapsed = following ? 0 : elapsed + dt;
@@ -226,7 +267,7 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
   }
   function slide(x) {
     if (state.study) setSplit(.5 + (x - .5) / (splitAt(1) - splitAt(0)));
-    if (view === 'andes') setDay((x - .12) / .76);
+    if (view === 'andes') setDay(1440 * (x - .12) / .76);
   }
   function down(e) {
     if (!view || drag || view === 'watch' && state.watch < 1) return;
@@ -259,7 +300,7 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
     drag = null;
   }
   function display(pose, cost, settled) {
-    if (state.engine && pose.stats) {
+    if (view === 'engine' && pose.stats) {
       // Use the position of the delivered frame. The next key may
       // already be in the queue when this image arrives.
       if (keyboard) {
@@ -294,7 +335,6 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
         recorded = now;
       }
     }
-    // open() clears the divider on every view change.
     if (!state.study) return;
     seam.hidden = !pose.glyph;
     area.classList.toggle('slicing', !seam.hidden);
@@ -311,11 +351,16 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
       keyboard = false;
       area.classList.remove('aiming');
     },
-    enter: held => open('andes', area, held),
+    enter: held => open(held.from ? 'engine' : 'andes', area, held),
     close: () => open(null),
     enable(enabled) {
       mark.hidden = clock.hidden = !enabled;
-      if (!enabled) { open(null); state.watch = state.andes = 0; }
+      if (!enabled) {
+        open(null);
+        state.watch = state.andes = 0;
+        state.study = state.engine = false;
+        seam.hidden = true;
+      }
     },
   };
 }

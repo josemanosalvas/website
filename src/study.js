@@ -1,4 +1,5 @@
-import { clamp, smooth } from './motion.js';
+import { clamp, ease, smooth } from './motion.js';
+import { centres, foldWord, letter } from './play.js';
 import material from './materials.json' with { type: 'json' };
 
 // The split is in screen space. Both passes use the very same vertex buffer,
@@ -9,7 +10,8 @@ export const specimens = [
 ];
 export const splitAt = split => .5 + (split - .5) * .43;
 
-export function study(stage, { specimen, split, ink, pointer, zoom = 0 }) {
+export function study(stage, state) {
+  const { specimen, split, ink, pointer, zoom = 0, from, reveal = 1 } = state;
   const [glyph, finish] = specimens[specimen];
   // The same pitch and yaw act on the centre of each dot and on its
   // local surface. Keep the umlaut attached while the viewer moves.
@@ -32,7 +34,25 @@ export function study(stage, { specimen, split, ink, pointer, zoom = 0 }) {
       add('dot', material.red, 1.22, 1.22, 0, -.115 * 1.22, 1.053);
       add('dot', material.steel, 1.22, 1.22, 0, .167 * 1.22, 1.053);
   }
-  const at = splitAt(split);
+  // Carry the initial into the centre before drawing the cut through it.
+  if (reveal < .68) {
+    const capital = specimen === (from ? 4 : 0);
+    const { pose } = foldWord(stage, state, reveal, null, capital);
+    const t = ease(reveal, .16, .68), k = 1 - t;
+    if (!capital && !t) return pose;
+    const flat = 1 - ease(reveal, 0, .22);
+    const draw = capital ? letter(stage.draw, pose, 0, from, flat) : stage.draw;
+    const lift = Math.sin(Math.PI * t);
+    for (const [name, paint, position, size, rotation] of parts) {
+      position[0] = position[0] * t + centres[capital ? 0 : 1] * k;
+      position[1] = position[1] * t + .51 * k + .09 * lift;
+      position[2] += .25 * lift;
+      rotation[1] = rotation[1] * t - .52 * lift;
+      draw(name, paint, specimen === 2 || specimen >= 4, position, size.map(n => n * t + (capital ? k : 0)), rotation, capital ? flat : 0);
+    }
+    return pose;
+  }
+  const at = .24 + (splitAt(split) - .24) * ease(reveal, .68, 1);
   const y = .5 + clamp(pointer.y * pointer.active, -.22, .22);
   const lens = [(at - .5) * 3.2, 1.37 - y * 1.52, smooth(zoom)];
   stage.begin(0, 440, pointer, ink, null, 0, lens);
