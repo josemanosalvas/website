@@ -21,7 +21,9 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
   Object.assign(state, { day: .5, andes: 0, split: .48, specimen: 0, study: false, reveal: 0, zoom: 0, mode: 0, engine: false });
 
   const reduced = () => motionPreference.matches;
-  const active = () => Boolean(view || state.watch || state.andes || state.study || state.engine);
+  // Keep the outgoing view until its last frame, even after its controls disappear.
+  const active = () => view || (state.watch ? 'watch' : state.andes ? 'andes' :
+    state.study ? 'study' : state.engine ? 'engine' : null);
   function select(group, index) {
     Array.from(group.children).forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
   }
@@ -101,16 +103,18 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
     const before = area.getBoundingClientRect();
     shift?.cancel();
     prepare();
-    // Tabs go straight to the next object without passing through the greeting.
-    if (view && (next === 'watch' || next === 'andes')) state[next] = 1;
+    // A closing view can still be on screen when another tab takes over.
+    const previous = active();
+    const switching = next && previous && previous !== next;
+    if (next && previous !== next) state.held = held;
+    if (switching && (next === 'watch' || next === 'andes')) state[next] = 1;
     clearTimeout(autoOpen);
     autoOpen = drag = null;
     if (next && next !== 'watch') state.watch = 0;
     if (next && next !== 'andes') state.andes = 0;
     if (next) {
-      state.held = held;
       const study = next === 'study', engine = next === 'engine';
-      if (view) state.reveal = 1;
+      if (switching) state.reveal = 1;
       else if (study !== state.study || engine !== state.engine) state.reveal = 0;
       state.engine = engine;
       state.study = study;
@@ -179,7 +183,7 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
   document.addEventListener('keydown', e => {
     if (!view || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'Escape') { open(null); return; }
-    if (e.target.tagName === 'INPUT' || !main.contains(e.target)) return;
+    if (e.target === split || !main.contains(e.target)) return;
     const horizontal = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     const vertical = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0;
     if (!horizontal && !vertical) return;
@@ -207,7 +211,7 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
       }
     } else {
       setDay(sun.valueAsNumber + (horizontal || vertical) * 15);
-      announce(sun.getAttribute('aria-valuetext'));
+      if (e.target !== sun) announce(sun.getAttribute('aria-valuetext'));
     }
   });
 

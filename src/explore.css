@@ -201,13 +201,19 @@ main:has(.instrument:not([hidden])) .stage { touch-action: pinch-zoom; }
   .metrics { margin-top: .2rem; }
   .exploring :is(.views,.passes) button { padding-inline: .36rem; font-size: .8125rem; height: 36px; }
 }
-@media (max-height: 365px) {
+@media (max-height: 365px), (max-height: 510px) and (orientation: portrait) {
   .metrics div { padding-top: 0; line-height: 1.12; }
   .metrics { row-gap: .25rem; }
 }
 @media (width < 500px) and (orientation: portrait) {
   .exploring { padding-top: 4px; }
   main:has(.instrument:not([hidden])) .stage { --width: min(98vw, max(11rem, 200svh - 52rem)); }
+}
+@media (max-height: 640px) and (orientation: portrait) {
+  body:has(main.exploring) { --edge: 1rem; }
+  .exploring .switch { margin-top: .25rem; }
+  .exploring .stage { --width: min(98vw, max(11rem, 200svh - 41rem)); }
+  .exploring ~ footer { gap: .25rem; }
 }
 @media (max-height: 640px) and (orientation: portrait), (max-height: 565px) and (height > 510px), (max-height: 365px) {
   .instrument:not([hidden]) + .caption { display: none; }

@@ -76,6 +76,26 @@ export async function checkInteraction(moving, webgl) {
       isPrimary: true, pointerType: 'touch', pointerId: 1, button: 0,
       clientX: rect.left + rect.width * .465 + dx, clientY: rect.top + rect.height * .55,
     }));
+    async function interruptHold(view) {
+      send('pointerdown');
+      await tick(180);
+      await tick(300);
+      const held = pixels();
+      await tick(400);
+      send('pointerup');
+      await tick(204);
+      check($('[data-view=' + view + ']').getAttribute('aria-pressed') === 'true', 'Hold missed ' + view);
+      press(button, 'Escape');
+      await tick(16);
+      await tick(122);
+      check(!canvas.hidden && __clock.scheduled() && pixels().every((v, i) => v === held[i]),
+        'Closing ' + view + ' skipped the lifted word');
+      await tick(210);
+      check(pixels().every((v, i) => i % 4 !== 3 || v < 40), 'Letters did not fade back to ink');
+      await tick(100);
+      check(canvas.hidden && !__clock.scheduled(), 'Interrupted hold kept drawing');
+    }
+    await interruptHold('andes');
     // Exercise all four transitions so the subsequent flag checks start
     // at the first clock again.
     for (let pair = 0; pair < 2; pair++) {
@@ -86,6 +106,7 @@ export async function checkInteraction(moving, webgl) {
       await tick(3000);
       check(canvas.hidden && $('.spoken').textContent === 'Salü', 'Click during hover did not change words');
       if (!pair) {
+        await interruptHold('engine');
         send('pointerdown');
         await tick(180);
         await tick(300);
@@ -99,6 +120,11 @@ export async function checkInteraction(moving, webgl) {
         await tick(16);
         await tick(160);
         check(!canvas.hidden && __clock.scheduled(), 'Wool snapped back to the greeting');
+        mark.click();
+        await tick(16);
+        check(!$('.seam').hidden, 'Switching during close replayed the greeting');
+        press(button, 'Escape');
+        await tick(16);
         await tick();
         check(canvas.hidden && $('.spoken').textContent === 'Salü', 'Wool did not return home');
       }
@@ -248,6 +274,8 @@ export async function checkInteraction(moving, webgl) {
   check(day.valueAsNumber === localMinute(), 'Ecuador did not follow the clock');
   press($('[data-view=andes]'), 'ArrowRight');
   check(day.valueAsNumber === localMinute() + 15 && $('.notice').textContent === day.getAttribute('aria-valuetext'), 'Missing sunlight feedback');
+  press(day, 'ArrowLeft');
+  check(day.valueAsNumber === localMinute(), 'Slider arrow did not move 15 minutes');
   await adjust(day, 0);
   const midnight = pixels();
   await tick(60000);
@@ -325,17 +353,26 @@ export async function checkResolution(fixed) {
   }
   const full = await greeting();
   for (const view of fixed ? [] : ['study', 'andes', 'watch', 'engine']) {
-    $('.explore').click();
     const tab = $('[data-view=' + view + ']');
-    tab.click();
-    for (let i = 0; i < 16; i++) {
-      tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-      await frame(24);
+    async function visit(cost) {
+      $('.explore').click();
+      tab.click();
+      for (let i = 0; i < 16; i++) {
+        tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        await frame(cost);
+      }
+      const width = canvas.width;
+      button.click();
+      await frame(cost);
+      await frame(cost, 1000);
+      return width;
     }
-    button.click();
-    await frame(24);
-    await frame(24, 1000);
+    const first = await visit(24);
     if (await greeting() !== full) throw Error(view + ' lowered greeting resolution');
+    if (view === 'study') continue; // The magnifier has a 1,400 px minimum.
+    if (first !== full) throw Error(view + ' inherited another view’s resolution');
+    if (await visit(1) >= first) throw Error(view + ' ignored slow frames');
+    if (await visit(1) !== first) throw Error(view + ' failed to recover');
   }
   await greeting(24);
   const next = await greeting();
@@ -489,6 +526,20 @@ export async function checkGPU() {
   $('.explore').click();
   $('[data-view=engine]').click();
   const renderer = () => $('.metrics div:nth-child(3) dd').textContent;
+  const area = $('.stage');
+  // Keep the brush moving past the idle deadline, then let the device start.
+  for (let i = 0; i < 16; i++) {
+    const box = area.getBoundingClientRect();
+    area.dispatchEvent(new PointerEvent('pointermove', {
+      pointerType: 'mouse', isPrimary: true,
+      clientX: box.left + box.width * (.37 + .01 * i), clientY: box.top + box.height * .5,
+    }));
+    await frame();
+    if (renderer() !== 'WebGL 2') throw Error('Changed renderer during the first stroke');
+    await __clock.wait(16);
+  }
+  area.dispatchEvent(new PointerEvent('pointerleave'));
+  await frame(1000);
   for (let i = 0; i < 300 && renderer() !== 'WebGPU'; i++) {
     await __clock.wait(20);
     await frame();
@@ -497,7 +548,7 @@ export async function checkGPU() {
   await frame();
   const before = snapshot();
   if (!before.some(v => v)) throw Error('Empty WebGPU image');
-  const area = $('.stage'), box = area.getBoundingClientRect();
+  const box = area.getBoundingClientRect();
   const clientX = box.left + .37 * box.width, clientY = box.top + .5 * box.height;
   document.elementFromPoint(clientX, clientY).dispatchEvent(new PointerEvent('pointermove', {
     pointerType: 'mouse', isPrimary: true, clientX, clientY, bubbles: true,
@@ -567,7 +618,7 @@ export async function checkEngineInput({ run, send }) {
     }
   });
   const sizes = [[1440, 900], [1024, 600], [768, 1024], [620, 520], [600, 511], [500, 900],
-    [480, 568], [390, 844], [320, 568]];
+    [480, 568], [390, 844], [320, 568], [390, 480], [320, 480]];
   for (const [width, height] of sizes) {
     const mobile = width < 500;
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
@@ -623,5 +674,20 @@ export async function checkEngineInput({ run, send }) {
         throw Error('Incomplete ' + (vertical ? 'vertical' : 'horizontal') + ' stroke at ' + width + ': ' + events);
       }
     }
+  }
+  // On very short screens scrolling is preferable to losing the model.
+  for (const height of [480, 320]) {
+    await send('Emulation.setDeviceMetricsOverride', { width: 320, height, deviceScaleFactor: 1, mobile: true });
+    await run(async () => {
+      await __clock.painted();
+      for (const tab of document.querySelectorAll('[data-view]')) {
+        tab.click();
+        const stage = document.querySelector('.stage');
+        if (!stage.offsetWidth || !stage.offsetHeight) throw Error('Collapsed ' + tab.dataset.view);
+        if (innerHeight >= 480 && document.scrollingElement.scrollHeight > innerHeight) {
+          throw Error(tab.dataset.view + ' overflow at ' + innerWidth + 'x' + innerHeight);
+        }
+      }
+    });
   }
 }

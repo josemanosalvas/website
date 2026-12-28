@@ -22,7 +22,7 @@ export function work() {
   async function thread() {
     const job = models.fibres.start(width);
     let mesh;
-    while (!(mesh = advanceMesh(job, 0))) await new Promise(next => setTimeout(next));
+    while (!(mesh = advanceMesh(job, performance.now() + 2))) await new Promise(next => setTimeout(next));
     return mesh;
   }
 
@@ -42,7 +42,7 @@ export function work() {
   }, opening);
 
   if (stage) {
-    let gpu, resting, lastDraw, queued, since = 0;
+    let gpu, upgrade, resting, lastDraw, queued, since = 0;
     // Engine and the later changes need these. Wait until the greeting has been
     // still for longer than the pause between the two automatic changes.
     const later = Number(self.name) < 0 ? [] : ['fibres', 'disc'];
@@ -64,9 +64,29 @@ export function work() {
       gpu = null;
       postMessage('refresh');
     }
+    // Some drivers stall WebGL while opening the device. Wait for a quiet brush.
+    async function upgradeWool() {
+      const mesh = wool;
+      wool = null;
+      try {
+        const device = await woolDevice(async () =>
+          [mesh.o ?? models.o(width), mesh.fibres ?? await thread()], fallback);
+        if (gpu === null) device?.close();
+        else if (device) {
+          gpu = device;
+          postMessage('refresh');
+        }
+      } catch (error) {
+        console.warn('Using WebGL for wool', error);
+      }
+    }
     canvas.addEventListener('webglcontextlost', () => postMessage(null));
     onmessage = ({ data }) => {
       // The pipelines and buffers stay warm for the next visit to Engine.
+      if (wool) {
+        clearTimeout(upgrade);
+        if (!data.engine || data.mode === 2) wool = undefined;
+      }
       if (data === 'leave') return gpu?.trim();
       // The reply leaves before the GPU has drawn the image. Finish that one before starting
       // the next, or a slow GPU collects old frames while the picture stands still.
@@ -81,28 +101,18 @@ export function work() {
         since = now;
       }
       let image, pose;
-      if (data.engine && data.reveal === 1 && data.mode !== 2) {
-        if (gpu) {
+      if (data.engine && data.mode !== 2) {
+        if (gpu && data.reveal === 1) {
           try {
             image = gpu.draw(data);
             pose = enginePose(stage, data.mode, 'WebGPU');
           } catch {
             fallback();
           }
-        } else if (wool === undefined && navigator.gpu) {
-          // Share the first upload, without retaining CPU copies during the greeting.
-          wool = {};
-          stage.prepare('o');
-          stage.prepare('fibres');
-          woolDevice(async () => [wool.o ?? models.o(width), wool.fibres ?? await thread()], fallback).then(device => {
-            if (gpu === null) device?.close();
-            else if (device) {
-              gpu = device;
-              postMessage('refresh');
-            }
-          }).catch(error => console.warn('Using WebGL for wool', error)).finally(() => {
-            wool = null;
-          });
+        } else if (wool !== null && navigator.gpu) {
+          // Retain the first upload only until the handoff.
+          wool ??= {};
+          if (data.idle && data.reveal === 1) upgrade = setTimeout(upgradeWool, 120);
         }
       }
       if (!image) {
@@ -115,7 +125,7 @@ export function work() {
       // as a slow one keeps every frame after the first late.
       if (late) queued = (pose.stats?.backend === 'WebGPU' ? gpu : stage).queued();
       clearTimeout(resting);
-      if (later.length) resting = setTimeout(rest, 600);
+      if (later.length) resting = setTimeout(rest, data.engine ? 0 : 600);
       if (lastDraw == null) setTimeout(trim, 30000);
       lastDraw = performance.now();
     };

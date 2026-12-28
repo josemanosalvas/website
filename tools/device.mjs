@@ -101,6 +101,8 @@ export async function measure(paced, greeting = false) {
   } else {
     $('[data-view=engine]').click();
     $('.passes button').click();
+    // Give the idle handoff a chance to finish before continuous input.
+    await wait(650);
   }
   const box = stage.getBoundingClientRect();
   let stroke;

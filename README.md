@@ -23,8 +23,9 @@ Tap the footer clock to open **Bern**. In light mode, hold the *o* in
 **Hola** to open **Ecuador**. In dark mode, the *o* becomes a gyroscope.
 Hold the woolly *a* in **Salü** to open **Engine**.
 
-**Ecuador** follows mainland time until you move the slider or drag the
-landscape. Reopen it to return to local time. The sun rises at 06:00
+**Ecuador** follows mainland time until you drag the landscape, move
+the slider or use the arrow keys. Each arrow moves time by 15 minutes.
+Reopen the view to return to local time. The sun rises at 06:00
 and sets at 18:00 in this scene.
 
 </details>
@@ -79,7 +80,10 @@ you started from. That's `HEAD` until you commit.
 ./tools/frames.mjs HEAD
 ```
 
-WebGL frames must match pixel for pixel. `--fast` compares pixels only at rest.
+WebGL frames must match pixel for pixel. If a few pixels differ by one
+shade, the test replays the reference in a fresh tab. It keeps
+the new image fixed and reports any match that needed a replay.
+`--fast` compares pixels only at rest.
 
 For a visible change, add `--diff DIR` with a new or empty directory.
 Inspect the first pair of frames in each changed range.
@@ -122,6 +126,7 @@ The 3D letter and the SVG share [the same strokes](src/geometry.json).
 The outline should stay still as [the SVG takes over](src/play.js).
 
 Open `device.html` on the target device to measure dragging or brushing.
+Engine starts in WebGL and requests WebGPU when the brush settles.
 Append `?gl` to force WebGL. The test fixes the drawing width at startup.
 Reload after resizing. At 120 Hz each frame has 8.33 ms.
 

@@ -391,6 +391,21 @@ async function compareScene(chrome, urls, scene, withPictures, diffFolder) {
   await inBoth((tab) => tab.run(() => __clock.rendered()));
   await checkFonts(newTab, 'h1, h1 *, .hello, .elsewhere a');
 
+  // A text edge can round differently for the lifetime of a Chrome tab.
+  // Replay the reference once, keeping the original candidate image fixed.
+  let replay, cursor = 0;
+  async function referenceAt(frame) {
+    if (!replay) {
+      replay = await openTab(chrome, urls[0], scene);
+      await settle(replay, 300);
+      await replay.run(() => __clock.rendered());
+    }
+    while (cursor < frame) await showFrame(replay, cursor++, false);
+    const snapshot = await showFrame(replay, cursor++, true);
+    if (replay.problems.size) throw Error([...replay.problems].join('\n'));
+    return snapshot.picture;
+  }
+
   const differing = [];
   let firstDifference, glyphs;
   for (let frame = 0; frame <= scene.last; frame++) {
@@ -399,7 +414,8 @@ async function compareScene(chrome, urls, scene, withPictures, diffFolder) {
     if (glyphs !== glyphsNow) await checkFonts(newTab, 'h1, h1 *');
     glyphs = glyphsNow;
 
-    const difference = differenceInHeading(before, after) ?? await differenceInPicture(newTab, before, after, scene);
+    const difference = differenceInHeading(before, after) ??
+      await differenceInPicture(newTab, before, after, scene, frame, referenceAt);
     if (!difference) continue;
     if (!withPictures && diffFolder && differing.at(-1) !== frame - 1) {
       [before.picture, after.picture] = await inBoth(screenshot);
@@ -409,6 +425,7 @@ async function compareScene(chrome, urls, scene, withPictures, diffFolder) {
     if (diffFolder && before.picture !== after.picture) savePictures(join(diffFolder, `${scene.name} ${frame}`.replaceAll(' ', '-')), before, after);
   }
   await inBoth((tab) => tab.close());
+  await replay?.close();
 
   const verdict = differing.length ? `differs in frames ${ranges(differing)}\n  frame ${differing[0]}: ${firstDifference}` : 'the same';
   console.log(`${scene.name}: ${verdict}`);
@@ -421,10 +438,15 @@ function differenceInHeading(before, after) {
   if (gone || added) return `the heading had "${gone ?? 'nothing'}" and has "${added ?? 'nothing'}"`;
 }
 
-async function differenceInPicture(tab, before, after, { webgl }) {
+async function differenceInPicture(tab, before, after, { webgl, name }, frame, referenceAt) {
   if (before.picture === after.picture) return;
   const { pixels, delta } = await tab.run(comparePictures, before.picture, after.picture);
+  if (!pixels) return;
   if (!webgl && pixels <= noise.pixels && delta <= noise.delta) return;
+  if (webgl && pixels <= noise.pixels && delta === 1 && await referenceAt(frame) === after.picture) {
+    console.log(`${name} frame ${frame}: exact match on reference replay (${pixels} pixels varied)`);
+    return;
+  }
   return `${pixels} pixels differ, by up to ${delta}/255`;
 }
 

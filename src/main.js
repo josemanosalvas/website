@@ -16,7 +16,7 @@ export function start(source) {
     notice.lang = lang;
     notice.textContent = text;
   }
-  const budget = quality();
+  const budget = quality(), views = {};
   const hint = select('.hint'), invitation = hint.textContent;
   const slots = [0, 1, 3];
   let bitmap, local, releaseSurface;
@@ -78,6 +78,7 @@ export function start(source) {
     // Advance only when the visitor has completed the crossing, never on a scrub or reversal.
     if (drag) return;
     budget.settle();
+    for (const view of Object.values(views)) view.settle();
     state.clock = null;
     if (index !== state.from) {
       state.take = (state.take + 1) % durations.length;
@@ -173,14 +174,23 @@ export function start(source) {
       dirty = advance(state.play, state.pointer.x, raised, changing ? dt * 2.5 : dt);
       if (!raised && !dirty) state.play = null;
     }
-    const greeting = !exhibits.active();
-    if (!greeting && state.progress === target && state.from === target) {
+    const view = exhibits.active();
+    if (view && state.progress === target && state.from === target) {
       state.clock = bernTime;
       dirty = exhibits.step(dt, following);
     } else if (!state.play) {
       const distance = target - state.progress;
       if (!drag) state.progress += Math.sign(distance) * Math.min(Math.abs(distance), dt / durations[state.take]);
       dirty = !drag;
+    }
+    // An interrupted hold retraces the lift before the letters settle back into ink.
+    if (state.held && !exhibits.active()) {
+      if (!reduced) {
+        state.play = state.held.play;
+        state.pointer = state.held.pointer;
+        dirty = true;
+      }
+      state.held = null;
     }
     if ((!exhibits.active() || state.from !== target) && !state.play &&
         (state.progress === 0 || state.progress === 1)) {
@@ -190,20 +200,23 @@ export function start(source) {
     if (!state.from) state.clock ??= bernTime;
     state.wind = (state.from ? 1 - state.progress : state.progress) * 16;
     // Resolve down to CSS size once, after the worker has handed off the whole image.
-    const pixels = Math.max(state.study ? 1400 : 0, budget.pixels(width, devicePixelRatio));
+    const meter = view ? (views[view] ??= quality()) : budget;
+    const limit = budget.pixels(width, devicePixelRatio);
+    const pixels = view ? Math.max(state.study ? 1400 : 0, Math.min(limit, meter.pixels(width, devicePixelRatio))) : limit;
     dirty ||= following;
     if (!dirty) last = null;
     sent = performance.now();
     if (local) {
       local.fit(pixels);
       display(scene(local, state));
-      if (greeting) budget.sample(performance.now() - sent, dt);
+      meter.sample(performance.now() - sent, dt);
       if (dirty) schedule();
     } else {
       // postMessage takes its own snapshot. Keep only what we need
       // to identify this frame if the visitor moves on before it arrives.
-      pending = { progress: state.progress, dt: greeting ? dt : null };
+      pending = { progress: state.progress, dt, meter };
       state.width = pixels;
+      state.idle = !dirty;
       worker.postMessage(state);
     }
   }
@@ -517,7 +530,7 @@ export function start(source) {
           introduce();
           schedule();
         } else {
-          if (pending?.dt != null) budget.sample(performance.now() - sent, pending.dt);
+          pending?.meter.sample(performance.now() - sent, pending.dt);
           if (!pending || pending.discard) data.image.close();
           else display(data.pose, data.image);
           pending = null;
