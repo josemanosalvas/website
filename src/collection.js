@@ -16,7 +16,7 @@ export function collection(state, { prepare, schedule, announce, shortcuts, aim,
   const formatCount = new Intl.NumberFormat('en-US').format;
   let keyboard = false;
   let elapsed = 0, readings = [], pipeline, recorded = 0;
-  let view, focus, drag, autoOpen, winding = 0, watchTarget = 1;
+  let view = null, focus, drag, autoOpen, winding = 0, watchTarget = 1;
   Object.assign(state, { day: .5, andes: 0, split: .48, specimen: 0, study: false, zoom: 0, mode: 0, engine: false });
 
   const reduced = () => motionPreference.matches;

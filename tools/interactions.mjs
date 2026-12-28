@@ -23,6 +23,7 @@ export async function checkInteraction(moving, webgl) {
   button.focus();
   check(stable() && !button.hidden, 'Greeting outside viewport');
   check(!$('.spoken').hasAttribute('aria-live'), 'Autoplay should be silent');
+  check(!$('.notice').textContent, 'Startup announced a view change');
   const area = $('.stage'), rect = area.getBoundingClientRect();
   const mouse = (type, x) => area.dispatchEvent(new PointerEvent(type, {
     isPrimary: true, pointerType: 'mouse', pointerId: 2, button: 0,
@@ -246,6 +247,64 @@ export async function checkInteraction(moving, webgl) {
   check(canvas.hidden && document.activeElement === mark, 'Escape did not restore focus and ink');
   check($('.spoken').textContent === 'Hola' && $('.controls').hidden, 'Wrong greeting on return');
   check(!__clock.scheduled(), 'Still rendering at rest');
+}
+
+// Keep the worker and its real buffer transfer, then fail WebGL on the page too.
+export function blockGraphics() {
+  const url = URL.createObjectURL.bind(URL);
+  URL.createObjectURL = blob => blob.type === 'text/javascript'
+    ? url(new Blob(['self.OffscreenCanvas = undefined;', blob], { type: blob.type })) : url(blob);
+  const get = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+    if (kind === 'webgl2') {
+      window.triedLocalRenderer = true;
+      return null;
+    }
+    return get.call(this, kind, ...args);
+  };
+}
+
+export async function checkResolution(fixed) {
+  const $ = selector => document.querySelector(selector);
+  const button = $('.switch'), canvas = $('canvas');
+  await __clock.rendered();
+  await __clock.painted();
+  let now = 0;
+  async function frame(cost, step = 32) {
+    __clock.set(now += step);
+    __clock.runFrame();
+    // The worker replies asynchronously. Only its measured cost changes.
+    __clock.set(now + cost);
+    await __clock.rendered();
+  }
+  async function greeting(cost = 1) {
+    button.click();
+    await frame(cost);
+    if (canvas.hidden) throw Error('No greeting to measure');
+    const width = canvas.width;
+    if (cost > 1) for (let i = 0; i < 16; i++) await frame(cost);
+    await frame(cost, 3000);
+    if (!canvas.hidden) throw Error('Greeting did not settle');
+    return width;
+  }
+  const full = await greeting();
+  for (const view of fixed ? [] : ['study', 'andes', 'watch', 'engine']) {
+    $('.explore').click();
+    const tab = $('[data-view=' + view + ']');
+    tab.click();
+    for (let i = 0; i < 16; i++) {
+      tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      await frame(24);
+    }
+    button.click();
+    await frame(24);
+    await frame(24, 1000);
+    if (await greeting() !== full) throw Error(view + ' lowered greeting resolution');
+  }
+  await greeting(24);
+  const next = await greeting();
+  if (fixed && next !== full) throw Error('GPU timing changed benchmark resolution');
+  if (!fixed && next >= full) throw Error('Slow greetings no longer lower resolution');
 }
 
 // Inspect the actual coloured cloth, which the monochrome outline test cannot see.

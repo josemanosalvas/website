@@ -9,6 +9,23 @@ export function observe() {
     if (forceGL) Object.defineProperty(navigator, 'gpu', { value: undefined });
     const send = self.postMessage.bind(self);
     const get = OffscreenCanvas.prototype.getContext;
+    // A nested timer adds about 4 ms to a poll. Yield a task without waiting for that timer.
+    const { port1, port2 } = new MessageChannel();
+    function waitForGPU() {
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      return new Promise((resolve, reject) => {
+        port1.onmessage = () => {
+          const status = gl.clientWaitSync(sync, 0, 0);
+          if (status === gl.TIMEOUT_EXPIRED) return port2.postMessage(null);
+          port1.onmessage = null;
+          gl.deleteSync(sync);
+          if (status === gl.WAIT_FAILED) reject(Error('GPU fence failed'));
+          else resolve();
+        };
+        port2.postMessage(null);
+      });
+    }
     let gl, queue;
     OffscreenCanvas.prototype.getContext = function (kind, ...args) {
       const context = get.call(this, kind, ...args);
@@ -23,17 +40,7 @@ export function observe() {
       if (data?.image) {
         const start = performance.now();
         if (data.pose.stats?.backend === 'WebGPU') await queue.onSubmittedWorkDone();
-        else {
-          const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-          gl.flush();
-          let status;
-          do {
-            await new Promise(resolve => setTimeout(resolve, 0));
-            status = gl.clientWaitSync(sync, 0, 0);
-          } while (status === gl.TIMEOUT_EXPIRED);
-          gl.deleteSync(sync);
-          if (status === gl.WAIT_FAILED) throw Error('GPU fence failed');
-        }
+        else await waitForGPU();
         data.fenceMs = performance.now() - start;
       }
       send(data, transfer);
@@ -45,6 +52,8 @@ export function observe() {
   window.Worker = class extends Worker {
     constructor(...args) {
       super(...args);
+      // Match the original mesh resolution even if waiting for the GPU lowers the page's budget.
+      this.pixels = Math.abs(Number(args[1].name));
       this.addEventListener('message', ({ data }) => {
         if (data?.buffers) run.local = true;
         if (data?.fenceMs != null && run.active && run.sent >= run.start) {
@@ -56,14 +65,15 @@ export function observe() {
         }
       });
     }
-    postMessage(...args) {
+    postMessage(data, ...args) {
+      if (data === 'leave') return super.postMessage(data, ...args);
       // Capture the latest sample consumed by this request. A later event
       // while the GPU is busy belongs to the next image.
-      run.take = args[0].take;
+      run.take = data.take;
       run.input = run.latest;
       run.latest = undefined;
       run.sent = performance.now();
-      super.postMessage(...args);
+      super.postMessage({ ...data, width: this.pixels }, ...args);
     }
   };
 }

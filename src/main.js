@@ -26,7 +26,7 @@ export function start(source) {
   let opening = 2, timer, invited = false;
   let hovering = false, holdTimer;
   let holding = false, keySlot = -1, releaseTimer;
-  let watchSeen = false, landscapeTimer, sent, frameTime;
+  let watchSeen = false, landscapeTimer, sent;
   let reduced = motionPreference.matches;
   let worker, ready = false, frame, last, pending, dirty = false;
 
@@ -165,7 +165,8 @@ export function start(source) {
       dirty = advance(state.play, state.pointer.x, raised, changing ? dt * 2.5 : dt);
       if (!raised && !dirty) state.play = null;
     }
-    if (exhibits.active() && state.progress === target && state.from === target) {
+    const greeting = !exhibits.active();
+    if (!greeting && state.progress === target && state.from === target) {
       state.clock = bernTime;
       dirty = exhibits.step(dt, following);
     } else if (!state.play) {
@@ -185,16 +186,15 @@ export function start(source) {
     dirty ||= following;
     if (!dirty) last = null;
     sent = performance.now();
-    frameTime = dt;
     if (local) {
       local.fit(pixels);
       display(scene(local, state));
-      if (!state.engine) budget.sample(performance.now() - sent, dt);
+      if (greeting) budget.sample(performance.now() - sent, dt);
       if (dirty) schedule();
     } else {
       // postMessage takes its own snapshot. Keep only what we need
       // to identify this frame if the visitor moves on before it arrives.
-      pending = { progress: state.progress, engine: state.engine };
+      pending = { progress: state.progress, dt: greeting ? dt : null };
       state.width = pixels;
       worker.postMessage(state);
     }
@@ -508,7 +508,7 @@ export function start(source) {
           introduce();
           schedule();
         } else {
-          if (pending && !pending.engine) budget.sample(performance.now() - sent, frameTime);
+          if (pending?.dt != null) budget.sample(performance.now() - sent, pending.dt);
           if (!pending || pending.discard) data.image.close();
           else display(data.pose, data.image);
           pending = null;

@@ -54,7 +54,13 @@ rustup toolchain install 1.88.0 --profile minimal --target wasm32-unknown-unknow
 node tools/bench.mjs
 ```
 
-The benchmark checks that Rust and JavaScript produce identical edges.
+The benchmark times the first wireframe in Letters (*H*) and Engine (*o*).
+Each pair runs in a fresh Node process with the triangles already built.
+It includes decoding and compiling Wasm and checks every index against JavaScript.
+
+At 1,890 px on a Ryzen 7 5800X3D with Node 24.24.0, the median of 20 runs
+was 2.75 ms in Rust and 6.30 ms in JavaScript for *H*. For *o* it was
+1.10 ms and 2.01 ms respectively.
 
 </details>
 
@@ -82,6 +88,18 @@ Inspect the first pair of frames in each changed range.
 ./tools/frames.mjs --webgpu       # WebGPU on hardware
 ```
 
+On Linux the hardware check uses Vulkan. If Chrome falls back to WebGL,
+install the tested Chrome Headless Shell for Linux x64 in the project cache.
+The test also accepts `--chrome PATH`.
+
+```sh
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/josemanosalvas.ch"
+mkdir -p "$cache"
+curl -fSL https://storage.googleapis.com/chrome-for-testing-public/161.0.8219.4/linux64/chrome-headless-shell-linux64.zip -o "$cache/shell.zip"
+unzip -oq "$cache/shell.zip" -d "$cache"
+./tools/frames.mjs --webgpu
+```
+
 </details>
 
 <details>
@@ -98,8 +116,8 @@ The 3D letter and the SVG share [the same strokes](src/geometry.json).
 The outline should stay still as [the SVG takes over](src/play.js).
 
 Open `device.html` on the target device to measure dragging or brushing.
-Append `?gl` to force WebGL. Compare the slowest frames at the same
-resolution. At 120 Hz each frame has 8.33 ms.
+Append `?gl` to force WebGL. The test fixes the drawing width at startup.
+Reload after resizing. At 120 Hz each frame has 8.33 ms.
 
 The test waits for the GPU to finish. **Round trip** in **Engine** can
 end sooner, when the worker replies. Neither measures display latency.

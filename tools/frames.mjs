@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -24,7 +24,7 @@ its custom type that falls back to a system font. The full run takes several min
   --fast         compare pixels at rest only, and the heading's elements in every frame
   --diff DIR     save changed frames in a new or empty DIR. With --fast, save the first of each range.
   --page FILE    check FILE instead of index.html, and skip ./tools/build.py --check
-  --chrome PATH  the Chrome to use (default: $CHROME, then the Flatpak, then the PATH)
+  --chrome PATH  override $CHROME and automatic browser selection
 
 Exit status: 0 the pages match, 1 they do not, 2 they could not be compared.`;
 
@@ -176,9 +176,15 @@ async function comparePictures(...pictures) {
 }
 
 // ---- Chrome ----
-function findChrome(named) {
-  const onPath = process.env.PATH.split(delimiter).flatMap((dir) => chromeNames.map((name) => join(dir, name)));
-  const found = (named ? [named] : [flatpakChrome, ...onPath]).find(existsSync);
+function findChrome(named, webgpu) {
+  const dirs = process.env.PATH.split(delimiter);
+  const onPath = dirs.flatMap(dir => chromeNames.map(name => join(dir, name)));
+  const cache = process.env.XDG_CACHE_HOME || join(homedir(), '.cache');
+  const shells = webgpu && process.platform === 'linux' ? [
+    join(cache, 'josemanosalvas.ch', 'chrome-headless-shell-linux64', 'chrome-headless-shell'),
+    ...dirs.map(dir => join(dir, 'chrome-headless-shell')),
+  ] : [];
+  const found = (named ? [named] : [...shells, flatpakChrome, ...onPath]).find(existsSync);
   if (!found) throw new Error(named ? `there is no Chrome at ${named}` : 'no Chrome found; name one with --chrome or $CHROME');
   return resolve(found);
 }
@@ -201,21 +207,23 @@ const chromeFlags = [
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
 ];
 
-function startChrome(path, folder, native, swiftshader, cold) {
+function startChrome(path, folder, { profile: timing, webgpu, swiftshader, cold }) {
+  const native = timing || webgpu;
   const profile = join(folder, 'profile');
   mkdirSync(join(profile, 'tmp'), { recursive: true });
-  // Chrome's lock socket goes in TMPDIR and its path must be short, so TMPDIR is relative.
-  // The other settings keep crash reports and core files out of the home folder.
+  // Use the same Vulkan driver for WebGL and WebGPU in the Linux hardware test.
+  const linux = webgpu ? ['--use-angle=vulkan', '--enable-features=Vulkan', '--use-vulkan=native'] : ['--use-angle=gl'];
   const flags = native ? [...chromeFlags.filter(f => !f.startsWith('--use-angle') &&
     !['--disable-gpu-rasterization', '--enable-unsafe-swiftshader', '--disable-gpu-shader-disk-cache',
       '--disable-partial-raster', '--disk-cache-size=1'].includes(f)), '--enable-gpu',
-    ...(process.platform === 'linux' ? ['--use-angle=gl'] : [])] : swiftshader ?
+    ...(process.platform === 'linux' ? linux : [])] : swiftshader ?
       [...chromeFlags.filter(f => f !== '--disable-gpu-rasterization'), '--enable-gpu',
         '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader',
         '--enable-features=Vulkan', '--use-vulkan=swiftshader'] : chromeFlags;
-  // Concurrent workers can round the dial inscription two ways, even on the same page.
-  const raster = native || cold ? [] : ['--disable-font-subpixel-positioning'];
+  // Stabilize the dial inscription and finish compositing the moving é before capture.
+  const raster = native || cold ? [] : ['--disable-font-subpixel-positioning', '--run-all-compositor-stages-before-draw'];
   const hosts = '--host-resolver-rules=MAP * ~NOTFOUND' + (cold ? ', EXCLUDE 127.0.0.1' : '');
+  // Chrome's lock socket goes in TMPDIR and its path must be short, so TMPDIR is relative.
   const chrome = spawn('/bin/sh', ['-c', 'ulimit -c 0; exec "$0" "$@"', path, `--user-data-dir=${profile}`, hosts, ...raster, ...flags], {
     stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], cwd: profile, detached: true,
     env: { ...process.env, TMPDIR: 'tmp', CHROME_CONFIG_HOME: profile, BREAKPAD_DUMP_LOCATION: join(profile, 'crash') },
@@ -471,7 +479,12 @@ async function checkPage(chrome, { profile, webgpu, swiftshader, page = join(rep
     if (webgpu || swiftshader) {
       const { checkGPU, allowDeviceLoss } = await import('./interactions.mjs');
       const tab = await openTab(chrome, url, { ...inMotion[0], setup: `(${allowDeviceLoss})(${!!swiftshader})` });
-      const difference = await tab.run(checkGPU);
+      const difference = await tab.run(checkGPU).catch(error => {
+        if (webgpu && process.platform === 'linux' && error.message.includes('Expected WebGPU')) {
+          throw Error(error.message + '\nTry --chrome /path/to/chrome-headless-shell as described in README.md.');
+        }
+        throw error;
+      });
       if (tab.problems.size) throw new Error([...tab.problems].join('\n'));
       console.log('WebGPU brush, keyboard, idle and device loss passed. Mean colour difference ' + difference + '/255.');
       return;
@@ -486,15 +499,30 @@ async function checkPage(chrome, { profile, webgpu, swiftshader, page = join(rep
       }
       return;
     }
-    const { checkInteraction, checkFlags, checkEngineInput } = await import('./interactions.mjs');
+    const { checkInteraction, checkFlags, checkEngineInput, blockGraphics, checkResolution } = await import('./interactions.mjs');
     const { setup } = await import('./letters.mjs');
     const { durations } = await import('../src/timeline.js');
-    const input = await openTab(chrome, url, { ...inMotion[0], view: { ...desktop, width: 390, height: 664 } });
+    const { observe } = await import('./device.mjs');
+    const small = { ...inMotion[0], view: { ...desktop, width: 390, height: 664 } };
+    for (const fixed of [false, true]) {
+      const tab = await openTab(chrome, url, { ...small, setup: fixed && `(${observe})();` });
+      await tab.run(checkResolution, fixed);
+      if (tab.problems.size) throw new Error([...tab.problems].join('\n'));
+      await tab.close();
+    }
+    console.log('Adaptive greeting and fixed benchmark resolution passed');
+    const input = await openTab(chrome, url, small);
     await checkControlFocus(input);
     await checkEngineInput(input);
     if (input.problems.size) throw new Error([...input.problems].join('\n'));
     await input.close();
     console.log('Control focus, Engine mouse, touch and layout passed');
+    const blocked = await openTab(chrome, url, { ...inMotion[0], setup: `(${blockGraphics})();` });
+    await blocked.run(checkInteraction, true, false);
+    if (!await blocked.run(() => window.triedLocalRenderer)) throw Error('Skipped the page WebGL fallback');
+    if (blocked.problems.size) throw new Error([...blocked.problems].join('\n'));
+    await blocked.close();
+    console.log('Worker and page WebGL unavailable at startup passed');
     const landscape = { ...phone, width: 568, height: 320, deviceScaleFactor: 2 };
     for (const scene of [inMotion[0], inMotion[1], atRest[3], { ...atRest[0], view: landscape, name: '568x320 reduced motion' }]) {
       const tab = await openTab(chrome, url, scene);
@@ -556,7 +584,7 @@ async function main() {
     writeFileSync(options.inspect, page.replace('<script>', () => clock + '<script>') + controls, { flag: 'wx' });
     return;
   }
-  const chromePath = findChrome(options.chrome ?? process.env.CHROME);
+  const chromePath = findChrome(options.chrome ?? process.env.CHROME, options.webgpu);
   let chrome, interrupted;
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => { interrupted = true; chrome?.stop(); });
   const folder = mkdtempSync(join(tmpdir(), 'frames-'));
@@ -565,7 +593,7 @@ async function main() {
     if (native && options.swiftshader) throw new Error('Choose either hardware or software rendering');
     const test = options.cold || options.interactions || native || options.swiftshader;
     const urls = options.letters || test ? null : preparePages(ref, options.page, folder);
-    chrome = startChrome(chromePath, folder, native, options.swiftshader, options.cold);
+    chrome = startChrome(chromePath, folder, options);
     if (options.cold) {
       try {
         const { coldStart } = await import('./cold.mjs');
