@@ -1,6 +1,6 @@
 import { models, advanceMesh } from './models.js';
 import { renderer } from './stage.js';
-import { woolDevice } from './gpu.js';
+import { openDevice, woolDevice } from './gpu.js';
 import { enginePose } from './engine.js';
 import { scene } from './timeline.js';
 
@@ -42,7 +42,7 @@ export function work() {
   }, opening);
 
   if (stage) {
-    let gpu, upgrade, resting, lastDraw, queued, since = 0;
+    let gpu, active, retry, resting, lastDraw, queued, since = 0;
     // Engine and the later changes need these. Wait until the greeting has been
     // still for longer than the pause between the two automatic changes.
     const later = Number(self.name) < 0 ? [] : ['fibres', 'disc'];
@@ -64,12 +64,13 @@ export function work() {
       gpu = null;
       postMessage('refresh');
     }
-    // Some drivers stall WebGL while opening the device. Wait for a quiet brush.
+    // The greeting's opening pause overlaps device discovery, even on a cold driver.
+    const available = openDevice().catch(() => {});
     async function upgradeWool() {
       const mesh = wool;
       wool = null;
       try {
-        const device = await woolDevice(async () =>
+        const device = await woolDevice(await available, async () =>
           [mesh.o ?? models.o(width), mesh.fibres ?? await thread()], fallback);
         if (gpu === null) device?.close();
         else if (device) {
@@ -83,18 +84,27 @@ export function work() {
     canvas.addEventListener('webglcontextlost', () => postMessage(null));
     onmessage = ({ data }) => {
       // The pipelines and buffers stay warm for the next visit to Engine.
-      if (wool) {
-        clearTimeout(upgrade);
-        if (!data.engine || data.mode === 2) wool = undefined;
+      if (wool && (!data.engine || data.mode === 2)) wool = undefined;
+      // The page still expects one reply for the cancelled frame.
+      if (data === 'leave') {
+        if (retry) {
+          clearTimeout(retry);
+          retry = null;
+          postMessage(data);
+        }
+        return gpu?.trim();
       }
-      if (data === 'leave') return gpu?.trim();
+      retry = null;
       // The reply leaves before the GPU has drawn the image. Finish that one before starting
       // the next, or a slow GPU collects old frames while the picture stands still.
       const now = performance.now();
       let late;
       if (queued?.()) {
         // After 3 s draw anyway, in case a browser never reports back.
-        if (now - since < 3000) return setTimeout(onmessage, 1, { data });
+        if (now - since < 3000) {
+          retry = setTimeout(onmessage, 1, { data });
+          return;
+        }
       } else {
         queued = null;
         late = now - since > 25;
@@ -102,7 +112,8 @@ export function work() {
       }
       let image, pose;
       if (data.engine && data.mode !== 2) {
-        if (gpu && data.reveal === 1) {
+        // Another stroke may have started while the pipelines compiled.
+        if (gpu && data.reveal === 1 && (active ||= data.idle)) {
           try {
             image = gpu.draw(data);
             pose = enginePose(stage, data.mode, 'WebGPU');
@@ -112,7 +123,7 @@ export function work() {
         } else if (wool !== null && navigator.gpu) {
           // Retain the first upload only until the handoff.
           wool ??= {};
-          if (data.idle && data.reveal === 1) upgrade = setTimeout(upgradeWool, 120);
+          if (data.idle && data.reveal === 1) upgradeWool();
         }
       }
       if (!image) {

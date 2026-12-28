@@ -32,6 +32,7 @@ export function start(source) {
 
   const exhibits = collection(state, { schedule, announce, prepare, shortcuts, aim, releaseLater });
   function prepare() {
+    views[exhibits.active()]?.settle();
     // Release the compute surfaces before the return trip on WebGL.
     if (state.engine) worker?.postMessage('leave');
     takeOver();
@@ -78,7 +79,6 @@ export function start(source) {
     // Advance only when the visitor has completed the crossing, never on a scrub or reversal.
     if (drag) return;
     budget.settle();
-    for (const view of Object.values(views)) view.settle();
     state.clock = null;
     if (index !== state.from) {
       state.take = (state.take + 1) % durations.length;
@@ -155,6 +155,10 @@ export function start(source) {
   function render(now) {
     frame = null;
     if (!ready || document.hidden) return;
+    const view = exhibits.active();
+    const meter = view ? (views[view] ??= quality()) : budget;
+    // A slider can be still between individual key repeats or pointer events.
+    if (view && last == null && now - sent > 150) meter.settle();
     const dt = Math.max(0, now - (last ?? now - 16));
     last = now;
     const lag = reduced ? 0 : Math.exp(-dt / (state.play ? 36 : 76));
@@ -174,7 +178,6 @@ export function start(source) {
       dirty = advance(state.play, state.pointer.x, raised, changing ? dt * 2.5 : dt);
       if (!raised && !dirty) state.play = null;
     }
-    const view = exhibits.active();
     if (view && state.progress === target && state.from === target) {
       state.clock = bernTime;
       dirty = exhibits.step(dt, following);
@@ -200,7 +203,6 @@ export function start(source) {
     if (!state.from) state.clock ??= bernTime;
     state.wind = (state.from ? 1 - state.progress : state.progress) * 16;
     // Resolve down to CSS size once, after the worker has handed off the whole image.
-    const meter = view ? (views[view] ??= quality()) : budget;
     const limit = budget.pixels(width, devicePixelRatio);
     const pixels = view ? Math.max(state.study ? 1400 : 0, Math.min(limit, meter.pixels(width, devicePixelRatio))) : limit;
     dirty ||= following;
@@ -530,9 +532,11 @@ export function start(source) {
           introduce();
           schedule();
         } else {
-          pending?.meter.sample(performance.now() - sent, pending.dt);
-          if (!pending || pending.discard) data.image.close();
-          else display(data.pose, data.image);
+          if (!pending || pending.discard) data.image?.close();
+          else {
+            pending.meter.sample(performance.now() - sent, pending.dt);
+            display(data.pose, data.image);
+          }
           pending = null;
           if (dirty) schedule();
         }

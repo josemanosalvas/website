@@ -374,6 +374,32 @@ export async function checkResolution(fixed) {
     if (await visit(1) >= first) throw Error(view + ' ignored slow frames');
     if (await visit(1) !== first) throw Error(view + ' failed to recover');
   }
+  if (!fixed) {
+    const andes = $('[data-view=andes]');
+    async function repeat(cost, step) {
+      andes.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      await frame(cost, step);
+      return canvas.width;
+    }
+    $('.explore').click();
+    andes.click();
+    for (let i = 0; i < 16; i++) {
+      if (await repeat(24) !== full) throw Error('Resolution changed during key repeat');
+    }
+    $('[data-view=watch]').click();
+    await frame(1);
+    if (canvas.width !== full) throw Error('Slow Ecuador frames lowered clock resolution');
+    andes.click();
+    const reduced = await repeat(1);
+    if (reduced >= full) throw Error('Tab switch ignored slow frames');
+    for (let i = 0; i < 16; i++) {
+      if (await repeat(1) !== reduced) throw Error('Recovered during key repeat');
+    }
+    if (await repeat(1, 500) !== full) throw Error('No recovery between gestures');
+    button.click();
+    await frame(1);
+    await frame(1, 1000);
+  }
   await greeting(24);
   const next = await greeting();
   if (fixed && next !== full) throw Error('GPU timing changed benchmark resolution');
@@ -454,28 +480,63 @@ export function allowDeviceLoss(software) {
         get() { return this.architecture !== 'swiftshader'; },
       });
     }
-    let device;
+    let device, compute, opened;
+    const ready = new Promise(resolve => { opened = resolve; });
     // Advance only the idle deadline. The actual WebGL and WebGPU targets
     // must shrink, and the next brush stroke must recreate them.
     const surfaces = new Set();
     const get = OffscreenCanvas.prototype.getContext;
     OffscreenCanvas.prototype.getContext = function (type, ...args) {
       if (type === 'webgl2' || type === 'webgpu') surfaces.add(this);
+      if (type === 'webgpu') compute = this;
       return get.call(this, type, ...args);
+    };
+    // Hold one completion until the page leaves Engine. Signal the test
+    // when the *next* frame is waiting for it, before closing the view.
+    let blocked, release, waiting;
+    const done = GPUQueue.prototype.onSubmittedWorkDone;
+    GPUQueue.prototype.onSubmittedWorkDone = function () {
+      return blocked ?? done.call(this);
     };
     let idle, offset = 0;
     const timer = self.setTimeout, now = performance.now.bind(performance);
     performance.now = () => now() + offset;
     self.setTimeout = (fn, ms, ...args) => {
+      if (waiting && fn === self.onmessage && ms === 1) {
+        waiting.postMessage(true);
+        waiting = null;
+      }
       if (ms !== 30000) return timer(fn, ms, ...args);
       idle = fn;
     };
     const request = GPUAdapter.prototype.requestDevice;
     GPUAdapter.prototype.requestDevice = async function (...args) {
       device = await request.apply(this, args);
+      opened();
       return device;
     };
     self.addEventListener('message', e => {
+      if (e.data === 'warm') {
+        e.stopImmediatePropagation();
+        ready.then(() => e.ports[0].postMessage(!compute));
+        return;
+      }
+      if (e.data === 'block') {
+        e.stopImmediatePropagation();
+        offset += 100;
+        blocked = new Promise(resolve => { release = resolve; });
+        waiting = e.ports[0];
+        return;
+      }
+      if (e.data === 'leave' && blocked) {
+        blocked = null;
+        release();
+      }
+      if (e.data === 'surface') {
+        e.stopImmediatePropagation();
+        e.ports[0].postMessage([compute.width, compute.height]);
+        return;
+      }
       if (e.data === 'idle') {
         e.stopImmediatePropagation();
         offset += 30001;
@@ -493,10 +554,10 @@ export function allowDeviceLoss(software) {
     url(new Blob(['(' + capture + ')(' + software + ');', blob], { type: blob.type })) : url(blob);
   const send = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function (...args) {
-    window.expireSurfaces = () => new Promise(resolve => {
+    window.probeWorker = command => new Promise(resolve => {
       const { port1, port2 } = new MessageChannel();
       port1.onmessage = e => { port1.close(); resolve(e.data); };
-      Object.getPrototypeOf(Worker.prototype).postMessage.call(this, 'idle', [port2]);
+      Object.getPrototypeOf(Worker.prototype).postMessage.call(this, command, [port2]);
     });
     window.loseDevice = () => Object.getPrototypeOf(Worker.prototype).postMessage.call(this, 'lose-device');
     send.apply(this, args);
@@ -527,19 +588,25 @@ export async function checkGPU() {
   $('[data-view=engine]').click();
   const renderer = () => $('.metrics div:nth-child(3) dd').textContent;
   const area = $('.stage');
-  // Keep the brush moving past the idle deadline, then let the device start.
-  for (let i = 0; i < 16; i++) {
-    const box = area.getBoundingClientRect();
-    area.dispatchEvent(new PointerEvent('pointermove', {
-      pointerType: 'mouse', isPrimary: true,
-      clientX: box.left + box.width * (.37 + .01 * i), clientY: box.top + box.height * .5,
-    }));
-    await frame();
-    if (renderer() !== 'WebGL 2') throw Error('Changed renderer during the first stroke');
-    await __clock.wait(16);
+  // The device opens independently of the brush. Start another stroke
+  // while the pipelines compile and wait for rest before switching.
+  for (let stroke = 0; stroke < 2; stroke++) {
+    for (let i = 0; i < 16; i++) {
+      const box = area.getBoundingClientRect();
+      area.dispatchEvent(new PointerEvent('pointermove', {
+        pointerType: 'mouse', isPrimary: true,
+        clientX: box.left + box.width * (.37 + .01 * i), clientY: box.top + box.height * .5,
+      }));
+      await frame();
+      if (renderer() !== 'WebGL 2') throw Error('Changed renderer during stroke ' + (stroke + 1));
+      await __clock.wait(16);
+    }
+    if (!stroke && !await Promise.race([window.probeWorker('warm'), __clock.wait(5000)])) {
+      throw Error('Expected WebGPU device without a drawing surface during the first stroke');
+    }
+    area.dispatchEvent(new PointerEvent('pointerleave'));
+    await frame(1000);
   }
-  area.dispatchEvent(new PointerEvent('pointerleave'));
-  await frame(1000);
   for (let i = 0; i < 300 && renderer() !== 'WebGPU'; i++) {
     await __clock.wait(20);
     await frame();
@@ -563,7 +630,7 @@ export async function checkGPU() {
     }
   }
   await checkRest();
-  const surfaces = await Promise.race([window.expireSurfaces(), __clock.wait(5000)]);
+  const surfaces = await Promise.race([window.probeWorker('idle'), __clock.wait(5000)]);
   if (!surfaces) throw Error('Idle renderer did not reply');
   if (surfaces.length !== 2 || surfaces.flat().some(size => size !== 1)) throw Error('Idle renderer kept ' + surfaces);
   if (snapshot().some((v, i) => v !== before[i])) throw Error('Idle cleanup blanked the visible wool');
@@ -573,8 +640,19 @@ export async function checkGPU() {
   if (!snapshot().some((v, i) => Math.abs(v - before[i]) > 10)) throw Error('No keyboard brush response');
   await frame(600);
   await checkRest();
-  // Leaving releases the surfaces. Coming back must draw the same wool.
+  // Interrupt a frame waiting on the GPU. Its cancellation must unblock
+  // the page without recreating the surface that leave just released.
+  const waiting = window.probeWorker('block');
+  $('.passes button').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  await frame();
+  __clock.set(now += 16);
+  __clock.runFrame();
+  if (!await Promise.race([waiting, __clock.wait(3000)])) throw Error('No frame queued behind the brush');
   $('.switch').click();
+  await __clock.rendered();
+  const size = await Promise.race([window.probeWorker('surface'), __clock.wait(5000)]);
+  if (!size) throw Error('No reply after leaving Engine');
+  if (size.some(n => n !== 1)) throw Error('Queued frame reopened Engine at ' + size);
   await frame();
   await frame(400);
   if (!canvas.hidden) throw Error('Engine did not close');
@@ -617,7 +695,8 @@ export async function checkEngineInput({ run, send }) {
       });
     }
   });
-  const sizes = [[1440, 900], [1024, 600], [768, 1024], [620, 520], [600, 511], [500, 900],
+  const sizes = [[1440, 900], [1440, 720], [1280, 720], [1280, 701], [1024, 600], [768, 1024],
+    [620, 520], [600, 511], [500, 900], [499, 786], [499, 666], [499, 660], [480, 641],
     [480, 568], [390, 844], [320, 568], [390, 480], [320, 480]];
   for (const [width, height] of sizes) {
     const mobile = width < 500;
@@ -676,8 +755,8 @@ export async function checkEngineInput({ run, send }) {
     }
   }
   // On very short screens scrolling is preferable to losing the model.
-  for (const height of [480, 320]) {
-    await send('Emulation.setDeviceMetricsOverride', { width: 320, height, deviceScaleFactor: 1, mobile: true });
+  for (const [width, height] of [[620, 520], [600, 511], [320, 480], [320, 320]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 });
     await run(async () => {
       await __clock.painted();
       for (const tab of document.querySelectorAll('[data-view]')) {

@@ -1,11 +1,14 @@
 import code from './shaders/wool.wgsl';
 
-// Only the Engine view asks for a second graphics device. Bind the same
-// spring buffer for writing in compute and reading in the vertex shader.
-export async function woolDevice(geometry, lost) {
-  const adapter = await navigator.gpu?.requestAdapter();
+// Opening the device can stall WebGL. Leave the pipelines and buffers to Engine.
+export async function openDevice() {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'low-power' });
   if (!adapter || adapter.info?.isFallbackAdapter) return;
-  const device = await adapter.requestDevice();
+  return adapter.requestDevice();
+}
+
+export async function woolDevice(device, geometry, lost) {
+  if (!device) return;
   device.onuncapturederror = lost;
   device.lost.then(lost);
   try {

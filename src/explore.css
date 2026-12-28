@@ -115,6 +115,7 @@ main:has(.split:focus-visible) .seam svg { outline: 2px solid #397dff; outline-o
   .views { position: absolute; top: max(var(--edge), env(safe-area-inset-top)); margin: 0; }
 }
 @media (max-height: 739px) {
+  .exploring { padding: 0; }
   .switch[aria-keyshortcuts] .hint { top: calc(100% + 6px); font-size: .75rem; }
   .switch:focus-visible .hint::after { font-size: .75rem; }
 }
@@ -161,7 +162,7 @@ main:has(.instrument:not([hidden])) .stage { touch-action: pinch-zoom; }
 .metrics dd { font-size: clamp(1rem, min(2.2vw, 3.125svh), 1.75rem); letter-spacing: -.04em; font-weight: 550; white-space: nowrap; }
 .metrics div { border-top: 1px solid var(--line); padding-top: .5rem; }
 @media (width >= 500px) and ((height > 510px) or (orientation: portrait)) {
-  body:has(.instrument:not([hidden])) footer { flex-direction: row; }
+  .exploring ~ footer { flex-direction: row; }
   .metrics {
     position: absolute;
     pointer-events: none;
@@ -185,7 +186,7 @@ main:has(.instrument:not([hidden])) .stage { touch-action: pinch-zoom; }
   .metrics div { padding-top: .25rem; }
   .metrics dt { font-size: .75rem; }
 }
-@media (max-width: 689px) and (max-height: 730px), (width < 500px) and (max-height: 785px) {
+@media (max-width: 689px) and (max-height: 730px), (width < 500px) and (max-height: 800px) {
   body:has(.instrument:not([hidden])) { --edge: 1rem; }
   .exploring { padding: 0; }
   .exploring .views { margin: 0; }
@@ -209,7 +210,7 @@ main:has(.instrument:not([hidden])) .stage { touch-action: pinch-zoom; }
   .exploring { padding-top: 4px; }
   main:has(.instrument:not([hidden])) .stage { --width: min(98vw, max(11rem, 200svh - 52rem)); }
 }
-@media (max-height: 640px) and (orientation: portrait) {
+@media (max-height: 680px) and (orientation: portrait) {
   body:has(main.exploring) { --edge: 1rem; }
   .exploring .switch { margin-top: .25rem; }
   .exploring .stage { --width: min(98vw, max(11rem, 200svh - 41rem)); }
