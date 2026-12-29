@@ -12,12 +12,11 @@ const spring = t => 1 - Math.cos(10 * t) * Math.exp(-6 * t) * (1 - t);
 const rest = [0, 0, 0];
 const firstJump = 456, secondJump = 578, flightTime = 386;
 
-const beat = 120;
-// The cross, ö and ä each get one beat before the wool lands.
-const swissCuts = { italic: -405, glyphs: [-135, -15, 105], felt: 225 };
+// In the first change the cross, ö and ä each get 104 ms. The é and
+// chrome S enter halfway between cuts, then the dots carry the motion.
+const swissCuts = { italic: -360, glyphs: [-135, -5, 125], felt: 255 };
 const returnCuts = { italic: 20, glyphs: [90, 230, 360], felt: 510 };
-const flagHold = 2 * beat;
-export const durations = [18 * beat + flagHold, 14 * beat, 15 * beat, 12 * beat];
+export const durations = [1860, 1350, 1800, 1440];
 
 // A change always plays towards its destination. Dragging backwards retraces the same beats.
 export function scene(stage, state) {
@@ -32,9 +31,9 @@ function greeting(stage, state) {
   const { progress, from, take, pointer, wind, ink, clock } = state;
   const swiss = !from;
   const elapsed = durations[take] * (from ? 1 - progress : progress);
-  // Hold the open cross for two beats while the cloth still follows the drag.
-  const time = take === 0 ? elapsed - 6 * beat - Math.min(flagHold, Math.max(0, elapsed - 1860))
-    : take === 2 ? (elapsed - 3 * beat) * 7 / 6 : elapsed;
+  // Keep one continuous clock through each change, including the open flag.
+  const time = take === 0 ? elapsed * 1.25 - 585 : take === 1 ? elapsed * 1.2
+    : take === 2 ? (elapsed - 360) * 7 / 6 : elapsed;
   const span = (start, end) => clamp((time - start) / (end - start));
   const pose = wordPose(from);
   const { draw } = stage;
@@ -68,7 +67,7 @@ function greeting(stage, state) {
     // turn ends at the same angular speed the reverse face starts with.
     const steel = take === 2;
     const t = span(230, 400);
-    const close = steel ? t * t * (2 - t) : smooth(span(plus - beat, plus));
+    const close = steel ? t * t * (2 - t) : smooth(span(plus - 125, plus));
     const align = steel ? smooth(t) : 0;
     // Keep both radii still until the SVG has given up the entire outline.
     const lift = arc(travel(open));
@@ -83,10 +82,11 @@ function greeting(stage, state) {
 
 function wool({ time, span, pose, model, shadow, cut, draw }, swiss) {
   const { italic, glyphs, felt } = swiss ? swissCuts : returnCuts;
-  if (time >= italic && time < 163) {
+  const chrome = swiss ? 190 : 163;
+  if (time >= italic && time < chrome) {
     cut(0, 'H', 'i', '', 1.08);
-  } else if (time >= 163 && time < 840) {
-    const strike = span(163, 405), peel = span(520, 840);
+  } else if (time >= chrome && time < 840) {
+    const strike = span(chrome, 405), peel = span(520, 840);
     const size = .79 + .21 * spring(strike);
     const kick = arc(strike);
     model(0, swiss ? 'S' : 'H', material.chrome, .51 + .076 * kick, .043 - .15 * kick,
@@ -114,13 +114,14 @@ function wool({ time, span, pose, model, shadow, cut, draw }, swiss) {
     shadow(1, 1.1, .68 * land * (1 - finish), lift);
   } else if (time >= 1110) pose.ink[1] = +swiss;
 
-  // The l stays planted. Its flag snaps shut last.
-  if (time >= 296 && time < 1410) {
+  // Keep the cross flying as the ü turns to ink. Only the pole waits.
+  const hold = swiss ? 320 : 0;
+  if (time >= 296 && time < 1410 + hold) {
     const rise = spring(span(296, 565));
     const dip = swiss ? .37 * smooth(span(340, 520)) * (1 - smooth(span(868, 999))) : 0;
-    const height = 1.121 + .115 * rise * (1 - smooth(span(1200, 1340))) - dip;
-    model(2, 'l', material.ribbed, height / 2, 0, [1, height, 1], 0, 0, smooth(span(1250, 1410)));
-    const fly = (swiss ? spring(span(923, 1095)) : smooth(span(625, 800))) * (1 - smooth(span(1165, 1320)));
+    const height = 1.121 + .115 * rise * (1 - smooth(span(1200 + hold, 1340 + hold))) - dip;
+    model(2, 'l', material.ribbed, height / 2, 0, [1, height, 1], 0, 0, smooth(span(1250 + hold, 1410 + hold)));
+    const fly = (swiss ? spring(span(923, 1095)) : smooth(span(625, 800))) * (1 - smooth(span(1165 + hold, 1320 + hold)));
     if (fly > .001) {
       // The Swiss square fits behind the stem. The wider Ecuadorian flag folds in shape.glsl.
       const side = .24, pole = centres[2] + .142;
@@ -128,16 +129,17 @@ function wool({ time, span, pose, model, shadow, cut, draw }, swiss) {
       draw('flag', material.cloth, swiss, [x, height - (swiss ? .27 : .325), -.055],
         swiss ? [side, side, 1] : [.435, .29, 1], rest, 0, swiss ? 1 : fly);
     }
-    shadow(2, .83, .58 * (1 - span(1200, 1410)));
+    shadow(2, .83, .58 * (1 - span(1200 + hold, 1410 + hold)));
   }
 
-  const settle = smooth(span(1180, 1350));
-  if (swiss && time >= -315 && time < 45) {
-    cut(3, 'code', '', '#e92820', .88 + .12 * spring(span(-315, 35)));
-  } else if (swiss && time >= 45 && time < 413) {
+  const landed = swiss ? 1480 : 1350;
+  const settle = smooth(span(1180, landed));
+  if (swiss && time >= -270 && time < 60) {
+    cut(3, 'code', '', '#e92820', .88 + .12 * spring(span(-270, 35)));
+  } else if (swiss && time >= 60 && time < 413) {
     // Scaling the é on entry shifts its outline on rewind in Chrome.
     cut(3, 'é', 'm', '#e92820', 1 + .11 * arc(span(202, 345)));
-  } else if (time >= 413 && time < 1350) {
+  } else if (time >= 413 && time < landed) {
     const fall = span(413, 625);
     const bounce = .085 * arc(span(625, 780)) + .025 * arc(span(780, 880));
     const squash = .12 * arc(span(594, 675));
@@ -146,18 +148,18 @@ function wool({ time, span, pose, model, shadow, cut, draw }, swiss) {
     const size = [(swiss ? 1 : 1.02) * scale + squash, (swiss ? 1 : 1.015) * scale - squash, 1];
     const tilt = (swiss ? -.048 : -.04) + .24 * (1 - fall);
     model(3, swiss ? 'u' : 'a', material.lacquer, (swiss ? .381 : .388) + lift, tilt, size, -.92 * (1 - fall), 0, settle);
-    shadow(3, 1.17, .78 * fall * (1 - span(1170, 1350)), lift);
-  } else if (time >= 1350) pose.ink[3] = +swiss;
+    shadow(3, 1.17, .78 * fall * (1 - span(1170, landed)), lift);
+  } else if (time >= landed) pose.ink[3] = +swiss;
 
   // From ä to ü. The stem ducks underneath the crossing dots.
-  if (swiss && time >= 230 && time < 1350) {
+  if (swiss && time >= felt && time < landed) {
     const dot = settle ? letter(draw, pose, 3, 1, settle) : draw;
     for (const side of [1, -1]) {
       const launch = side === 1 ? firstJump : secondJump;
       const landing = launch + flightTime;
       const flight = span(launch, landing);
       const bounce = arc(span(landing, landing + 124));
-      const radius = spring(span(226, 438));
+      const radius = spring(span(felt - 4, 438));
       const x = -.124 + side * .141 + 1.225 * flight;
       const y = .834 + .397 * 4 * flight * (1 - flight) + .072 * bounce + .088 * (1 - span(236, 405));
       const squash = .144 * arc(span(launch - 87, launch)) + .115 * arc(span(landing - 32, landing + 36));
@@ -231,13 +233,13 @@ function sun({ time, span, pose, model, shadow, cut, draw }) {
         0, -reach * Math.sin(angle), fade, -.022);
     }
     // One broad stroke above Chimborazo replaces the three glints.
-    const rise = smooth(span(594, 865)) * (1 - smooth(span(1110, 1365)));
+    const rise = smooth(span(565, 845)) * (1 - smooth(span(1130, 1365)));
     if (rise > 0) {
-      const wings = smooth(span(664, 947)) * (1 - smooth(span(1050, 1300)));
+      const wings = smooth(span(640, 885)) * (1 - smooth(span(1125, 1310)));
       const size = .46 + .54 * rise;
       const bank = .095 * Math.sin(2 * Math.PI * span(638, 1320));
       draw('condor', material.condor, false,
-        [centres[1], y + .14 + .427 * rise + .024 * arc(span(865, 1110)), -.225],
+        [centres[1], y + .14 + .427 * rise + .024 * arc(span(845, 1130)) ** 2, -.225],
         [size, size, size], [.12 * (1 - wings), bank * 2, bank], 0, wings);
     }
     shadow(1, 1.05, .64 * (1 - fade), y - .399);

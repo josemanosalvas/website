@@ -7,8 +7,8 @@ export function setup(inspector = false) {
   style.textContent = '.spark { display: none !important } .cut, .code { color: var(--ink) !important }';
   if (!inspector) document.head.append(style);
   const stage = document.querySelector('.stage');
+  (document.querySelector('.dock select') || document.querySelector('.switch')).focus();
   const rect = stage.getBoundingClientRect();
-  document.querySelector('.switch').focus();
   stage.setPointerCapture = () => {}; // Synthetic pointers cannot be captured.
   const send = (type, t) => stage.dispatchEvent(new PointerEvent(type, {
     pointerId: 1, isPrimary: true, pointerType: 'mouse', button: 0,
@@ -36,7 +36,7 @@ export function setup(inspector = false) {
 
 // Compare silhouettes, including counters and dots. Slight differences in
 // antialiasing shades on either side of the midpoint are immaterial.
-async function outline(png, key, compare, slot) {
+async function outline(png, key, compare, slot, flag = false) {
   const bitmap = await createImageBitmap(await (await fetch('data:image/png;base64,' + png)).blob());
   const { width, height } = bitmap;
   const ctx = new OffscreenCanvas(width, height).getContext('2d');
@@ -56,24 +56,27 @@ async function outline(png, key, compare, slot) {
   const right = slot === null ? width : Math.round(width * stops[slot + 1]);
   let diff = 0;
   for (let y = 0; y < height; y++) for (let x = left; x < right; x++) {
+    // The cross still flies above and to the left of both settled dots.
+    if (flag && x < .765 * width && y < .28 * height) continue;
     const i = y * width + x;
     diff += mask[i] !== other[i];
   }
   return diff;
 }
 
-// Convert a choreography cue to the scrubber's clock, accounting for the
-// opening dial, the extra two beats of cloth and the faster steel sequence.
+// Convert a choreography cue to the scrubber's clock, including each dial lead-in.
 export function elapsedAt(take, cue) {
-  if (take === 0) return 720 + cue + (cue > 1140 ? 240 : 0);
+  if (take === 0) return (cue + 585) / 1.25;
+  if (take === 1) return cue / 1.2;
   return take === 2 ? 360 + cue * 6 / 7 : cue;
 }
 
 // Start and end of the material fade, in the local time of each transition.
 const fades = [
-  [[520, 840], [920, 1110], [1250, 1410], [1180, 1350]],
+  [[520, 840], [920, 1110], [1570, 1730], [1180, 1480]],
   [[1150, 1300], [1480, 1620], [1000, 1185], [894, 996]],
   [[910, 1140], [1180, 1520], [1130, 1310], [1420, 1650]],
+  [[520, 840], [920, 1110], [1250, 1410], [1180, 1350]],
 ];
 
 export async function checkLetters(tab, name) {
@@ -90,14 +93,14 @@ export async function checkLetters(tab, name) {
     await tab.run(() => window.scrub(0));
     await tab.run(outline, await shot(), 'source', null, null);
     const samples = new Map();
-    for (const [slot, [begin, end]] of fades[take % 3].entries()) {
+    for (const [slot, [begin, end]] of fades[take].entries()) {
       for (const k of [.60, .73, .999]) {
         const t = begin + k * (end - begin);
         samples.set(elapsedAt(take, t), slot);
       }
     }
     // Keep the é and both ends of the flag hold covered as the duration changes.
-    const accents = take === 0 ? [1123.2, 1880, 2080] : [];
+    const accents = take === 0 ? [775, 1360, 1640] : [];
     const times = [...samples.keys(), ...accents, ...(take % 2 ? [] : [50]),
       ...[.15, .32, .52].map(k => k * duration)].sort((a, b) => a - b);
     for (const reverse of [false, true]) {
@@ -118,7 +121,7 @@ export async function checkLetters(tab, name) {
     const rest = await shot();
     if (!await tab.run(outline, rest, null, 'source', null)) throw new Error(name + ': greeting never changed');
     for (const [ms, slot] of samples) {
-      const diff = await tab.run(outline, rest, null, ms, slot);
+      const diff = await tab.run(outline, rest, null, ms, slot, take === 0 && slot === 3);
       if (diff) throw new Error(name + ': ' + word + '[' + slot + '] at ' + ms + ' ms differs by ' + diff + ' pixels');
     }
     await tab.run(() => window.masks.clear());

@@ -1,9 +1,130 @@
 // Runs in the document through the same controlled clock as the outline checks.
+export async function checkOpening(automatic, action) {
+  const $ = s => document.querySelector(s);
+  const stage = $('.stage'), canvas = $('canvas');
+  const parts = ['.name', '.role', '.switch', 'header', 'footer'].map($);
+  const opacity = node => Number(getComputedStyle(node).opacity);
+  const controls = document.querySelectorAll('header :is(a,button), footer :is(a,button), .switch');
+  function page(visible) {
+    for (const node of parts) {
+      if (opacity(node) !== +visible || !node.offsetHeight) {
+        throw Error('Unexpected visibility of ' + (node.className || node.localName) + ' at ' + performance.now() + ' ms');
+      }
+    }
+    for (const node of controls) {
+      if (node.hidden) continue;
+      const box = node.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      if (node.contains(hit) !== visible) throw Error('Wrong pointer target at ' + (node.className || node.textContent));
+    }
+  }
+  await __clock.rendered();
+  await document.fonts.ready;
+  await __clock.painted();
+  // Compare the painted bounds, including transforms, from the very first frame.
+  const box = stage.getBoundingClientRect();
+  function checkPosition() {
+    const rect = stage.getBoundingClientRect();
+    if (opacity(stage) !== 1 || ['x', 'y', 'width', 'height'].some(key => rect[key] !== box[key])) {
+      throw Error('Greeting moved, resized or faded at ' + performance.now() + ' ms');
+    }
+  }
+  // The spoken label changes at takeoff. Check the actual ink at each landing.
+  const [hola, salu] = stage.querySelectorAll('.word');
+  const plain = word => canvas.hidden && $('.spoken').textContent === word &&
+    $('.next').textContent === (word === 'Hola' ? 'Salü' : 'Hola') &&
+    [...(word === 'Hola' ? hola : salu).children, $('.ink rect')].every(node => !node.closest('[hidden]'));
+  if (!plain('Hola') || !box.width || opacity(stage) !== 1) throw Error('Expected plain Hola on load');
+  page(!automatic);
+  if (!automatic) return;
+  async function tick(ms) {
+    __clock.set(performance.now() + ms);
+    __clock.runTimers();
+    __clock.runFrame();
+    await __clock.rendered();
+    checkPosition();
+  }
+  if (action?.startsWith('.')) {
+    $(action).focus();
+    if (document.activeElement !== $(action)) throw Error('Cannot focus ' + action);
+    page(true);
+    for (let i = 0; i < 8; i++) {
+      await tick(500);
+      if (!plain('Hola')) throw Error('Unexpected autoplay after ' + action);
+      page(true);
+    }
+    return;
+  }
+
+  while (performance.now() < 200) await tick(50);
+  if (canvas.hidden) throw Error('Opening did not start within 200 ms');
+  if (action === 'tap') {
+    stage.setPointerCapture = () => {};
+    for (const type of ['pointerdown', 'pointerup']) {
+      stage.dispatchEvent(new PointerEvent(type, { pointerType: 'touch', pointerId: 1, isPrimary: true,
+        clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }));
+    }
+    checkPosition();
+    await tick(16);
+    await tick(600);
+    page(true);
+    if (!plain('Hola') || __clock.scheduled()) throw Error('Tap did not reverse the opening');
+    return;
+  }
+  const hover = rect => stage.dispatchEvent(new PointerEvent('pointermove', {
+    pointerType: 'mouse', isPrimary: true, clientX: rect.x + rect.width / 2, clientY: rect.y + rect.height / 2,
+  }));
+  hover(box);
+  while (performance.now() < 2100 && !plain('Salü')) {
+    page(false);
+    await tick(50);
+  }
+  if (!plain('Salü')) throw Error('Expected Salü and Say Hola within 2100 ms');
+  const started = [];
+  for (let ms = 0; ms <= 600; ms += 20) {
+    if (ms) await tick(20);
+    if (!plain('Salü')) throw Error('Salü changed during the reveal');
+    parts.forEach((node, i) => { if (opacity(node) > 0) started[i] ??= ms; });
+  }
+  page(true);
+  const [name, role, button, header, footer] = started;
+  if (!(name < role && role < Math.min(button, header, footer))) throw Error('Wrong reveal order at ' + started + ' ms');
+  const width = $('.switch').offsetWidth;
+
+  // A pointer passing over the opening leaves it alone. Once Say Hola is
+  // available it should stay put for anyone about to activate it.
+  if (action === 'focus after reveal') {
+    $('.switch').focus();
+    if (document.activeElement !== $('.switch')) throw Error('Cannot focus Say Hola');
+  } else if (action === 'hover button') {
+    $('.switch').dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', isPrimary: true }));
+  }
+  for (let ms = 650; ms <= 3300; ms += 50) {
+    await tick(50);
+    page(true);
+    if ($('.switch').offsetWidth !== width) throw Error('Greeting button resized during the return');
+    if (action || ms <= 1700) {
+      if (!plain('Salü')) throw Error('Salü left early at ' + ms + ' ms after landing');
+    } else if (ms >= 1900 && ms <= 3050 && canvas.hidden) throw Error('Missing return at ' + ms + ' ms after landing');
+  }
+  const finalWord = action ? 'Salü' : 'Hola';
+  if (!plain(finalWord)) throw Error('Expected the opening to settle on ' + finalWord);
+  await tick(4000);
+  if (!plain(finalWord) || __clock.scheduled()) throw Error('Greeting replayed or kept drawing');
+  page(true);
+  if (action) {
+    $('.switch').click();
+    await tick(16);
+    await tick(1400);
+    if (!plain('Hola')) throw Error('Say Hola did not work after cancelling the automatic return');
+  }
+}
+
 export async function checkInteraction(moving, webgl) {
   const $ = s => document.querySelector(s);
   const check = (ok, message) => { if (!ok) throw new Error(message); };
   const press = (node, key) => node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-  let now = 0;
+  let now = performance.now();
   async function tick(ms = 1000) {
     __clock.set(now += ms);
     __clock.runTimers();
@@ -16,9 +137,6 @@ export async function checkInteraction(moving, webgl) {
     return ctx.getImageData(0, 0, 100, 48).data;
   };
   const stable = () => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight;
-  await __clock.rendered();
-  await document.fonts.ready;
-  await __clock.painted();
   const button = $('.switch'), mark = $('.explore'), canvas = $('canvas');
   button.focus();
   check(stable() && !button.hidden, 'Greeting outside viewport');
@@ -431,8 +549,8 @@ export async function checkFlags(durations) {
     if (Math.abs(white - 1033) > 65 || red < 3600) throw new Error('Incorrect Swiss flag at ' + ms + ' ms');
     return flag;
   }
-  const flag = await swiss(1840);
-  const hold = [flag, await swiss(1880), await swiss(2080), await swiss(2125)];
+  const flag = await swiss(1350);
+  const hold = [flag, await swiss(1400), await swiss(1600), await swiss(1655)];
   // Probe the top edge just inside each end. A moving highlight alone
   // must not pass for motion, or let the seam wander away from the pole.
   function travel(x) {
@@ -443,8 +561,8 @@ export async function checkFlags(durations) {
     return Math.max(...rows) - Math.min(...rows);
   }
   if (travel(2) > 1 || travel(66) < 2) throw Error('Swiss flag must stay pinned and flutter at the free edge');
-  await window.scrub(2220 / durations[0]);
-  if (!matches(flag, await swiss(1840))) throw new Error('The Swiss cross drifts when rewinding');
+  await window.scrub(1740 / durations[0]);
+  if (!matches(flag, await swiss(1350))) throw new Error('The Swiss cross drifts when rewinding');
   for (let take = 0; take < 3; take++) {
     await window.scrub(1);
     await window.scrub(0);
@@ -600,9 +718,9 @@ export async function checkGPU(direct) {
     if (n !== count) throw Error('WebGPU requests ' + phase + ': expected ' + count + ', got ' + n);
   }
   if (!direct) {
-    for (const ms of [361, 5000, 481, 5000]) await frame(ms);
+    for (const ms of [100, 2000, 1900, 1500]) await frame(ms);
     await __clock.wait(700);
-    if (!canvas.hidden) throw Error('Greeting did not settle');
+    if (!canvas.hidden || $('.spoken').textContent !== 'Hola') throw Error('Greeting did not return to Hola');
     await checkRequests(0, 'after autoplay');
   }
   $('.explore').click();
@@ -725,7 +843,7 @@ export async function checkGPU(direct) {
 export async function checkEngineInput({ run, send }) {
   await run(async () => {
     document.querySelector('[data-view=engine]').click();
-    __clock.set(600);
+    __clock.set(performance.now() + 600);
     __clock.runFrame();
     await __clock.rendered();
     window.stroke = [];

@@ -3,6 +3,10 @@
 Drag **Hola** slowly towards **Salü**. When the *o* becomes a Swiss railway
 clock, drag back. The hands unwind.
 
+The controls appear when **Salü** lands. **Hola** returns after a short
+pause unless you interact. Press Tab or grab the word to take over early.
+With reduced motion, the controls appear immediately.
+
 The footer clock keeps Bern time. The *o* reads it once per change,
 then [follows your drag](src/timeline.js). You can pause for a minute
 and still wind it back to the same second.

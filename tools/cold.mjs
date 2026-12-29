@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 
-// Hold a real compressed document at the byte boundary. Chrome must paint the
-// greeting and footer without any help from the rest of the response.
+// Hold a real compressed document at the byte boundary. The greeting must
+// paint and the rest of the layout must already have its final dimensions.
 function observe() {
   window.shifts = [];
   new PerformanceObserver(list => {
@@ -17,7 +17,8 @@ function observe() {
 
 async function layout(complete) {
   const until = performance.now() + 15000;
-  const ready = () => complete ? document.querySelector('.stage.draggable') :
+  const ready = () => complete ? document.querySelector('.stage.draggable') &&
+    getComputedStyle(document.querySelector('footer')).opacity === '1' :
     document.querySelector('.hello') && performance.getEntriesByName('first-contentful-paint').length;
   while (!ready()) {
     if (performance.now() > until) throw Error(complete ? 'Renderer failed to start' : 'No greeting paint in 16 KiB');
@@ -25,11 +26,13 @@ async function layout(complete) {
   }
   await document.fonts.ready;
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const intro = !complete && !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const boxes = ['.signature', '.elsewhere a', '.ink', '.name', '.role', '.hello'].map(key => {
     const element = document.querySelector(key);
     const { x, y, width, height } = element.getBoundingClientRect();
-    if (!width || !height || !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
-      throw Error(key + ' missing ' + (complete ? 'after startup' : 'at first paint'));
+    const visible = element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    if (!width || !height || visible !== (!intro || key === '.ink')) {
+      throw Error(key + ' has unexpected visibility ' + (complete ? 'after startup' : 'at first paint'));
     }
     return [x, y, width, height];
   });
@@ -58,6 +61,17 @@ export async function coldStart(folder, scenes, open) {
           async beforeLoad(run) {
             first = await run(layout, false);
             assert.equal(first.fonts, 3);
+            // Stall one response past the startup deadline. Contact links
+            // must become usable even if no more JavaScript ever arrives.
+            if (scene.moving && extension === 'gz') await run(async () => {
+              await new Promise(resolve => setTimeout(resolve, 1600));
+              const link = document.querySelector('.hello');
+              const box = link.getBoundingClientRect();
+              if (!link.checkVisibility({ opacityProperty: true }) ||
+                  !link.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) {
+                throw Error('Stalled download hid the contact link');
+              }
+            });
             response.end(data.subarray(16384));
           },
         });

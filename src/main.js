@@ -23,7 +23,8 @@ export function start(source) {
   const state = { watch: 0, winding: 0, progress: 0, from: 0, take: 0, pointer: { x: 0, y: 0, active: 0 }, wind: 0 };
   const aim = { x: 0, y: 0, active: 0 };
   let width = 0, target = 0, shown = 0, drag;
-  let opening = 2, timer, invited = false, turn;
+  const root = document.documentElement;
+  let opening = false, returnPending = false, timer, entrance, invited = false, turn;
   let hovering = false, holdTimer;
   let holding = false, keySlot = -1, releaseTimer;
   let watchSeen = false, exhibitTimer, sent;
@@ -83,8 +84,12 @@ export function start(source) {
     if (index !== state.from) {
       state.take = (state.take + 1) % durations.length;
       state.from = index;
+      if (opening) {
+        reveal();
+        returnPending = true;
+      }
       const justSawDial = state.take % 2 === 1 && !watchSeen;
-      if (!opening && (!invited || justSawDial) && ready && !reduced && !exhibits.active()) {
+      if (!returnPending && (!invited || justSawDial) && ready && !reduced && !exhibits.active()) {
         hint.textContent = justSawDial ? 'Tap the Bern clock' : invitation;
         if (justSawDial) watchSeen = true;
         // Animate the ellipse itself. A transform also changes how Chrome rasterizes nearby type.
@@ -123,7 +128,7 @@ export function start(source) {
       node.toggleAttribute('hidden', !spark);
       if (!spark) return;
       const [x, y, size, spin, color] = spark;
-      node.style.cssText = `left:${50 + x / 3.2 * 100}%;top:${(1.37 - y) / 1.52 * 100}%;width:${size / 3.2 * 100}%;rotate:${spin}rad;background:${color}`;
+      node.style.cssText = `transform:translate(${x * 100}%,${(1.37 - y) * 100}%) rotate(${spin}rad) scale(${size});background:${color}`;
     });
     // Keep a moving cut visible without replacing its text on every frame.
     let activeCuts = 0;
@@ -255,22 +260,38 @@ export function start(source) {
     else schedule();
   }
 
-  // The two languages introduce themselves once. The visitor can take over at any point.
+  // Salü brings in the page. Give the controls time to settle before
+  // returning to Hola, and yield to anyone already using the page.
   function introduce() {
     clearTimeout(timer);
-    if (reduced || !opening || !ready || document.hidden || state.from !== target) return;
+    if ((!opening && !returnPending) || document.hidden || state.from !== target) return;
     timer = setTimeout(() => {
-      opening--;
+      returnPending = false;
       choose(1 - target, true);
-    }, opening === 2 ? 360 : 480);
+    }, opening ? 90 : 1800);
+  }
+  function reveal() {
+    takeOver();
+    entrance = ['.name', '.role', '.switch', 'header', 'footer'].map((selector, i) =>
+      select(selector).animate?.([
+        { opacity: 0, translate: i < 3 ? '0 12px' : 'none', pointerEvents: 'none' },
+        { opacity: 1, translate: 'none', pointerEvents: 'auto' },
+      ], { delay: Math.min(i, 3) * 65, duration: 380, fill: 'backwards', easing: 'cubic-bezier(.22,.7,.24,1)' }));
+  }
+  function cancelAutoplay() {
+    clearTimeout(timer);
+    opening = returnPending = false;
   }
   function takeOver() {
-    opening = 0;
+    cancelAutoplay();
+    root.classList.remove('opening', 'waiting');
+    entrance?.forEach(anim => anim?.cancel());
+    entrance = null;
     turn?.cancel();
     button.classList.remove('invite');
-    clearTimeout(timer);
   }
   function lift(hover = false) {
+    cancelAutoplay();
     hovering = hover;
     holding = !hover;
     turn?.cancel();
@@ -329,7 +350,9 @@ export function start(source) {
   }
 
   button.hidden = false;
-  button.onfocus = takeOver;
+  document.addEventListener('focusin', takeOver);
+  // Keep the action under the pointer from changing before the click.
+  button.onpointermove = () => { if (returnPending) cancelAutoplay(); };
   button.onkeydown = e => {
     if (!ready || reduced || exhibits.active() || drag || shown !== target || state.progress !== target || e.altKey || e.ctrlKey || e.metaKey) return;
     const horizontal = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
@@ -378,7 +401,8 @@ export function start(source) {
   }
   area.onpointerdown = e => {
     if (drag || e.button !== 0 || !e.isPrimary) return;
-    takeOver();
+    if (opening) reveal();
+    else takeOver();
     readInk();
     if (exhibits.active()) {
       if (!reduced || state.engine) point(e, area.getBoundingClientRect());
@@ -420,7 +444,7 @@ export function start(source) {
       }
       return;
     }
-    if (reduced || !ready && drag) return;
+    if (opening || reduced || !ready) return;
     if (drag) {
       const dx = e.clientX - drag.x;
       if (Math.abs(dx) > 6 || Math.abs(e.clientY - drag.y) > 8) clearTimeout(exhibitTimer);
@@ -432,11 +456,9 @@ export function start(source) {
       if (drag.direction) state.progress = clamp(drag.start + drag.direction * dx / (box.width * .48));
     }
     point(e, box);
-    // A mouse can arrive during the introduction. Finish the current
-    // choreography before lifting the word, even if the cursor stops.
     if (!drag && !e.buttons && e.pointerType !== 'touch') {
       hovering = true;
-      if (ready && !opening && state.from === target && state.progress === target && shown === target) {
+      if (state.from === target && state.progress === target && shown === target) {
         clearTimeout(releaseTimer);
         keySlot = -1;
         if (!state.play || holding) lift(true);
@@ -506,7 +528,7 @@ export function start(source) {
     });
     const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
     try {
-      const initial = budget.pixels(width || area.getBoundingClientRect().width, devicePixelRatio);
+      const initial = budget.pixels(width || area.offsetWidth, devicePixelRatio);
       worker = new Worker(url, { name: String(reduced ? -initial : initial) });
       worker.onerror = stop;
       worker.onmessage = ({ data }) => {
@@ -527,6 +549,7 @@ export function start(source) {
           readInk();
           area.classList.add('draggable');
           ready = true;
+          opening = root.classList.replace('waiting', 'opening');
           shortcuts();
           exhibits.enable(true);
           introduce();
@@ -548,6 +571,7 @@ export function start(source) {
     }
   }
   document.addEventListener('visibilitychange', () => {
+    last = null;
     if (document.hidden && drag) cancelDrag();
     if (document.hidden && hovering) release();
     introduce();
@@ -569,6 +593,6 @@ export function start(source) {
     else schedule();
     shortcuts();
   });
-  if (reduced) takeOver();
+  if (reduced || document.querySelector(':focus')) takeOver();
   connect(source);
 }

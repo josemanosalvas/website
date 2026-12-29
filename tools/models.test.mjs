@@ -376,7 +376,7 @@ test('no letter disappears or doubles up while scrubbing', () => {
 
 test('every landing reaches the SVG before the last frame, even during a drag', () => {
   // Local end times before converting to elapsed milliseconds.
-  const ends = [[840, 1110, 1410, 1350], [1300, 1620, 1185, 996],
+  const ends = [[840, 1110, 1730, 1480], [1300, 1620, 1185, 996],
     [1140, 1520, 1310, 1650], [840, 1110, 1410, 1350]];
   for (const [take, slots] of ends.entries()) for (const [slot, end] of slots.entries()) {
     const time = elapsedAt(take, end - 1);
@@ -416,7 +416,7 @@ test('both dots leave the ä in turn and land exactly on the ü', () => {
   assert.ok(first.position[0] > right.position[0]);
   assert.equal(second.position[0], left.position[0]);
   assert.ok(second.size[1] < 1);
-  const landed = dots(1350 - 36);
+  const landed = dots(1480 - 60);
   for (const [i, x] of [1.242, .96].entries()) {
     assert.ok(Math.abs(landed[i].position[0] - x) < 1e-6);
     assert.equal(landed[i].position[1], .834);
@@ -442,7 +442,7 @@ test('the dots clear the stem, each other and the edge of the canvas', () => {
 
 test('repeat visits change the models, and dragging back restores the same pose', () => {
   for (const [take, signature] of ['wool', 'pen', 'dial', 'fibres'].entries()) {
-    const ms = take === 0 ? 1340 : 620;
+    const ms = take === 0 ? 990 : 620;
     const before = sample(ms, take);
     assert.ok(before.objects.some(o => o.name === signature));
     sample(1210, take);
@@ -451,11 +451,11 @@ test('repeat visits change the models, and dragging back restores the same pose'
 });
 
 test('the Swiss flag stays fully open for 310 ms and slides away without stretching the cross', () => {
-  for (const night of [false, true]) for (let ms = 1644; ms <= 2280; ms++) {
+  for (const night of [false, true]) for (let ms = 1207; ms <= 1780; ms++) {
     const { objects } = sample(ms, 0, null, null, night);
     const flag = objects.find(o => o.material === materials.cloth);
     if (!flag) {
-      assert.ok(ms > 2275);
+      assert.ok(ms > 1775);
       continue;
     }
     const pole = objects.find(o => o.name === 'l');
@@ -465,7 +465,7 @@ test('the Swiss flag stays fully open for 310 ms and slides away without stretch
     assert.equal(width, .24);
     const edge = pole.position[0] + .142;
     assert.ok(flag.position[0] <= edge && flag.position[0] + width > edge);
-    if (ms >= 1815 && ms <= 2125) assert.equal(flag.position[0], edge);
+    if (ms >= 1345 && ms <= 1655) assert.equal(flag.position[0], edge);
   }
 });
 
@@ -490,10 +490,10 @@ test('the CFF dial opens inside the o before the rest of Hola moves', () => {
     const start = at(55);
     assert.deepEqual(start.pose.ink, [0, 0, true, 0]);
     assert.equal(start.objects[0].opening, 1);
-    const { pose, objects } = at(300);
+    const { pose, objects } = at(165);
     assert.deepEqual(pose.ink, [0, null, true, 0]);
     assert.deepEqual(objects.map(o => o.name), ['dial']);
-    const [dial] = objects;
+    const [dial] = at(230).objects;
     assert.deepEqual(dial.position, [centres[1], .399, 0]);
     assert.equal(dial.opening, 0);
     assert.ok(Math.abs(.386 * dial.size[0] - .39) < 1e-12);
@@ -555,14 +555,15 @@ test('each millisecond retraces the same letter geometry, clock hands and cuts',
 
 test('the return opens the sun and spreads the condor’s wings without a hold in either theme', () => {
   for (const night of [false, true]) {
-    const at = ms => sample(ms, 1, null, null, night).objects;
+    const at = cue => sample(elapsedAt(1, cue), 1, null, null, night).objects;
     const crest = at(950);
     assert.equal(crest.filter(o => o.material === materials.gold).length, 12);
     assert.ok(crest.some(o => o.material === materials.landscape));
     assert.ok(!crest.some(o => o.name === 'dial'));
     const wings = ms => at(ms).find(o => o.name === 'condor')?.opening;
     assert.ok(wings(800) < 1);
-    assert.equal(wings(950), 1);
+    assert.equal(wings(885), 1);
+    assert.equal(wings(1125), 1);
     assert.ok(wings(1200) < 1);
     assert.equal(wings(1380), undefined);
   }
@@ -772,13 +773,13 @@ test('the 849 has six flats and lands on its point with the clip attached', () =
     }
   }
   assert.equal(faces.size, 6);
-  const pen = ms => sample(ms, 1).objects.find(o => o.name === 'pen');
+  const pen = cue => sample(elapsedAt(1, cue), 1).objects.find(o => o.name === 'pen');
   assert.ok(Math.abs(pen(110).rotation[1]) > 1.4);
   assert.ok(Math.abs(pen(515).rotation[1]) < 1e-12);
   for (const t of [388, 540, 750, 910, 970, 1135]) {
     const { position, size, rotation } = pen(t);
     assert.ok(Math.abs(position[1] + tip * size[1] * Math.cos(rotation[2])) < 1e-8);
-    const hardware = sample(t, 1).objects.filter(o => o.name === 'clip' || o.name === 'collar');
+    const hardware = sample(elapsedAt(1, t), 1).objects.filter(o => o.name === 'clip' || o.name === 'collar');
     assert.equal(hardware.length, t === 1135 ? 0 : 2);
     for (const part of hardware) {
       assert.deepEqual(part.position, position);
@@ -794,10 +795,10 @@ test('the 849 has six flats and lands on its point with the clip attached', () =
 test('both spellings of a and every form of l register in their own slot', () => {
   const drag = { x: 1.48, y: -.43, active: 1 };
   for (const [take, ms, name, x, y, sx, sy] of [
-    [0, 1760, 'a', -.113, .384, .99, 1.01], [2, 1600, 'a', -.113, .384, .99, 1.01],
-    [1, 968, 'a', 1.075, .388, 1.02, 1.015], [3, 1300, 'a', 1.075, .388, 1.02, 1.015],
-    [0, elapsedAt(0, 1360), 'l', .456, .5605, 1, 1.121], [3, 1360, 'l', .456, .5605, 1, 1.121],
-    [1, 1135, 'pen', .456, .5605, .91, 1.121],
+    [0, elapsedAt(0, 1040), 'a', -.113, .384, .99, 1.01], [2, 1600, 'a', -.113, .384, .99, 1.01],
+    [1, elapsedAt(1, 968), 'a', 1.075, .388, 1.02, 1.015], [3, 1300, 'a', 1.075, .388, 1.02, 1.015],
+    [0, elapsedAt(0, 1680), 'l', .456, .5605, 1, 1.121], [3, 1360, 'l', .456, .5605, 1, 1.121],
+    [1, elapsedAt(1, 1135), 'pen', .456, .5605, .91, 1.121],
   ]) {
     const { objects } = sample(ms, take, drag, null);
     const glyph = objects.find(o => o.name === name);

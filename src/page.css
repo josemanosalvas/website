@@ -95,6 +95,10 @@ canvas, .ink { inset: 0; width: 100%; height: 100%; }
 .ink { stroke-width: 0; background: var(--paper); }
 .code { width: 24%; }
 .spark {
+  /* One model unit. Move the glint without changing its layout box. */
+  left: 50%;
+  top: 0;
+  width: calc(100% / 3.2);
   aspect-ratio: 1;
   translate: -50% -50%;
   clip-path: polygon(50% 0, 62% 37%, 100% 50%, 62% 63%, 50% 100%, 38% 63%, 0 50%, 38% 37%);
@@ -139,6 +143,8 @@ canvas, .ink { inset: 0; width: 100%; height: 100%; }
   border: 1px solid var(--line);
   letter-spacing: -.02em;
 }
+/* Hold the icon and the button still when Say Hola changes to Say Salü. */
+.say { min-width: 4.25em; text-align: left; }
 .hint { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   .switch[aria-keyshortcuts] .hint {
@@ -211,4 +217,9 @@ time { font-variant-numeric: tabular-nums; color: var(--soft); }
 }
 @media (prefers-reduced-motion: no-preference) {
   a svg, button { transition: transform .2s, background-color .2s, color .2s, border-color .2s; }
+  /* Reserve the controls' space so revealing them never moves the word. */
+  :is(.waiting, .opening):not(:focus-within) :is(header, footer, .name, .role, .switch) {
+    opacity: 0;
+    pointer-events: none;
+  }
 }

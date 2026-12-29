@@ -340,11 +340,6 @@ async function screenshot(tab) {
 // A focus outline can have the correct computed style and still be painted
 // underneath the canvas. Check the edge facing the stage on both sides.
 async function checkControlFocus({ run, send }) {
-  await run(async () => {
-    await __clock.rendered();
-    await document.fonts.ready;
-    document.querySelector('.explore').focus();
-  });
   for (const type of ['keyDown', 'keyUp']) {
     await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : '' });
   }
@@ -524,10 +519,20 @@ async function checkPage(chrome, { profile, webgpu, swiftshader, page = join(rep
       }
       return;
     }
-    const { checkInteraction, checkFlags, checkEngineInput, blockGraphics, checkResolution } = await import('./interactions.mjs');
+    const { checkOpening, checkInteraction, checkFlags, checkEngineInput, blockGraphics, checkResolution } = await import('./interactions.mjs');
     const { setup } = await import('./letters.mjs');
     const { durations } = await import('../src/timeline.js');
     const { observe } = await import('./device.mjs');
+    const landscape = { ...phone, width: 568, height: 320, deviceScaleFactor: 2 };
+    const short = { ...inMotion[0], view: landscape, name: '568x320' };
+    for (const [scene, action] of [[inMotion[0]], [inMotion[2]], [inMotion[0], '.hello'],
+      [inMotion[0], 'focus after reveal'], [short, 'hover button'], [short, 'tap']]) {
+      const tab = await openTab(chrome, url, scene);
+      await tab.run(checkOpening, true, action);
+      if (tab.problems.size) throw new Error([...tab.problems].join('\n'));
+      console.log(scene.name, action || 'opening', 'passed');
+      await tab.close();
+    }
     const small = { ...inMotion[0], view: { ...desktop, width: 390, height: 664 } };
     for (const fixed of [false, true]) {
       const tab = await openTab(chrome, url, { ...small, setup: fixed && `(${observe})();` });
@@ -537,20 +542,22 @@ async function checkPage(chrome, { profile, webgpu, swiftshader, page = join(rep
     }
     console.log('Adaptive greeting and fixed benchmark resolution passed');
     const input = await openTab(chrome, url, small);
+    await input.run(checkOpening, true, '.explore');
     await checkControlFocus(input);
     await checkEngineInput(input);
     if (input.problems.size) throw new Error([...input.problems].join('\n'));
     await input.close();
     console.log('Control focus, Engine mouse, touch and layout passed');
     const blocked = await openTab(chrome, url, { ...inMotion[0], setup: `(${blockGraphics})();` });
+    await blocked.run(checkOpening, false);
     await blocked.run(checkInteraction, true, false);
     if (!await blocked.run(() => window.triedLocalRenderer)) throw Error('Skipped the page WebGL fallback');
     if (blocked.problems.size) throw new Error([...blocked.problems].join('\n'));
     await blocked.close();
     console.log('Worker and page WebGL unavailable at startup passed');
-    const landscape = { ...phone, width: 568, height: 320, deviceScaleFactor: 2 };
     for (const scene of [inMotion[0], inMotion[1], atRest[3], { ...atRest[0], view: landscape, name: '568x320 reduced motion' }]) {
       const tab = await openTab(chrome, url, scene);
+      await tab.run(checkOpening, scene.moving && scene.webgl, '.switch');
       await tab.run(checkInteraction, scene.moving, scene.webgl);
       if (scene.moving && scene.webgl) {
         await tab.run(setup, true);

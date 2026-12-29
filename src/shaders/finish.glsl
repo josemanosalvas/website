@@ -613,10 +613,10 @@ void main() {
     c = mix(c, ink, smoothstep(.10, .16, front));
   } else if (finish == MAT_FELT || finish == MAT_THREAD) {
     c = mix(c, ink, max(construction, smoothstep(982., 1060., time + local.x * 112.)));
-  } else if (finish == MAT_LACQUER) {
-    c = mix(c, ink, smoothstep(1230., 1315., time + local.y * 80.));
-  } else if (finish == MAT_RIBBED) {
-    c = mix(c, ink, smoothstep(1250., 1360., time - local.y * 85.));
+  } else if (finish == MAT_LACQUER || finish == MAT_RIBBED) {
+    // Follow each letter's own landing. The dots settle before the flag folds.
+    float sweep = finish == MAT_LACQUER ? .46 : -.46;
+    c = mix(c, ink, smoothstep(.24, .85, construction + local.y * sweep));
   } else {
     c = mix(c, ink, construction);
   }
