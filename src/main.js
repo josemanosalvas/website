@@ -247,11 +247,12 @@ export function start(source) {
     drag = null;
     last = null;
     target = index;
-    for (const [node, greeting] of [[select('.spoken'), greetings[target]], [select('.next'), greetings[1 - target]]]) {
-      node.lang = greeting.lang;
-      node.textContent = greeting.word;
-    }
-    if (!automatic) announce(greetings[target].word, greetings[target].lang);
+    const { word, lang } = greetings[target];
+    const spoken = select('.spoken');
+    spoken.lang = lang;
+    spoken.textContent = word;
+    for (const label of select('.choices').children) label.classList.toggle('next', label.lang !== lang);
+    if (!automatic) announce(word, lang);
     if (!ready || reduced) state.progress = target;
     if (state.progress === target) {
       state.play = null;

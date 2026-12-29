@@ -143,8 +143,11 @@ canvas, .ink { inset: 0; width: 100%; height: 100%; }
   border: 1px solid var(--line);
   letter-spacing: -.02em;
 }
-/* Hold the icon and the button still when Say Hola changes to Say Salü. */
 .say { min-width: 4.25em; text-align: left; }
+/* Let the wider word size the button, whatever system font is installed. */
+.choices { display: inline-grid; }
+.choices span { grid-area: 1 / 1; }
+.choices :not(.next) { visibility: hidden; }
 .hint { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   .switch[aria-keyshortcuts] .hint {

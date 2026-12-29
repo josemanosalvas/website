@@ -20,13 +20,16 @@ export async function checkOpening(automatic, action) {
   }
   await __clock.rendered();
   await document.fonts.ready;
+  // Exercise the narrow landscape grid with text wider than the default button.
+  if (action === 'hover button') $('.say').style.letterSpacing = '.12em';
   await __clock.painted();
   // Compare the painted bounds, including transforms, from the very first frame.
   const box = stage.getBoundingClientRect();
   function checkPosition() {
     const rect = stage.getBoundingClientRect();
     if (opacity(stage) !== 1 || ['x', 'y', 'width', 'height'].some(key => rect[key] !== box[key])) {
-      throw Error('Greeting moved, resized or faded at ' + performance.now() + ' ms');
+      throw Error('Greeting moved, resized or faded at ' + performance.now() + ' ms: ' +
+        JSON.stringify(box) + ' to ' + JSON.stringify(rect));
     }
   }
   // The spoken label changes at takeoff. Check the actual ink at each landing.
